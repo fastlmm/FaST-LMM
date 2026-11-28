@@ -45,7 +45,7 @@ See the [benchmark](https://fastlmm.github.io/FaST-LMM/benchmark.html) for detai
 
 Install the `cupy` extra:
 
-    pip install "fastlmm[cupy]==1.1.0b1"
+    pip install "fastlmm[cupy]"
 
 Then ask for the GPU and float32:
 

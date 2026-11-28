@@ -44,10 +44,10 @@ Installing GPU support
 
 Install FaST-LMM with the ``cupy`` extra::
 
-    pip install "fastlmm[cupy]==1.1.0b1"
+    pip install "fastlmm[cupy]"
 
 From a source checkout, run ``uv pip install ".[cupy]"`` in a fresh virtual
-environment instead. FaST-LMM requires PySnpTools 1.1.0b2 or later; pip installs it
+environment instead. FaST-LMM requires PySnpTools 1.1.0 or later; pip installs it
 automatically.
 
 GPU support requires NVIDIA CUDA on x86-64 Windows or Linux, including WSL2. Linux

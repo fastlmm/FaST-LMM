@@ -44,9 +44,9 @@ Other changes:
   raises `ValueError` (pass the chosen SNPs as `filenull` instead).
   `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's tests still compare against
   `fastlmmc` 2.08 (Apache License 2.0) from the repository's `external/fastlmmc`.
-- Require PySnpTools 1.1 and bed-reader 1.3 (during the beta, 1.1.0b2 and 1.3.0b3 or
-  later). bed-reader now reads on the CPU only; PySnpTools copies the data to the GPU.
-  The new `cupy` extra installs GPU support through PySnpTools.
+- Require PySnpTools 1.1 and bed-reader 1.3. bed-reader now reads on the CPU only;
+  PySnpTools copies the data to the GPU. The new `cupy` extra installs GPU support
+  through PySnpTools.
 - GPU support targets NVIDIA CUDA on x86-64 Windows and Linux, including WSL2. Python
   3.15 is CPU-only until CuPy supports it.
 - New GPU guide, README section, and a float32 and GPU section in the main notebook. The
