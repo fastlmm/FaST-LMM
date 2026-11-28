@@ -10,16 +10,29 @@ commit identifies the reviewed snapshot. Review later changes separately.
 
 ## bed-reader
 
-Comparison: `origin/main` (`a462625e4c44a9c0b18703501559f219bd2cd63c`) to
-`implement/cpu-only` (`b535ef30b239adcb434065acc57385c93c34c679`), approximately
-1,040 changed lines across 23 files.
+Comparison: `origin/main` (`a462625e4c44a9c0b18703501559f219bd2cd63c`, 1.2.1) to
+`implement/cpu-only` (`05f8f16005861895c5659d2b07cdeb63b743df82`, the 1.3.0
+release candidate), approximately 1,890 changed lines across 27 files. Review
+with `git diff origin/main implement/cpu-only`.
 
 | Batch | Files and approximate size | Review focus |
 | --- | --- | --- |
-| CPU reader and public API (~440 lines) | `bed_reader/_array_module.py`, `bed_reader/_open_bed.py`, `src/bed_cloud.rs`, `src/lib.rs`, `src/python_module.rs` | Shared index resolution, axis handling, dtype defaults, cloud-reader parity, and the removal of GPU-only bindings. |
-| Regression tests (~210 lines) | `bed_reader/tests/test_array_dtype.py`, `bed_reader/tests/test_open_bed.py`, `src/tests.rs`, `tests/tests_api.rs`, `tests/tests_api_cloud.rs` | Index edge cases, dtype policy, and CPU API behavior. |
-| Documentation and release notes (~120 lines) | `CHANGELOG.md`, `README-rust.md`, `README.md`, `doc/source/conf.py`, `doc/source/index.rst`, `src/supplemental_documents/options_etc.md` | CPU-only release wording, intersphinx retry behavior, and user-facing API accuracy. |
-| CI and packaging (~260 lines) | `.cargo/config.toml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Cargo.lock`, `Cargo.toml`, `pyproject.toml`, `uv.lock` | MSRV-aware resolution, removed GPU build/release paths, dependency features, and artifact workflows. |
+| CPU reader and public API (~800 lines) | `bed_reader/_dtype.py`, `bed_reader/_open_bed.py`, `src/bed_cloud.rs`, `src/lib.rs`, `src/python_module.rs` | Shared index resolution, axis handling, dtype defaults and rejection of unsupported dtypes, cloud-reader parity, chunked positional reads with a thread pool per read (fork safety), and the standardizer fixes (constant fractional SNPs, f64 sums for float32, parallel C-order standardization). |
+| Regression tests (~650 lines) | `bed_reader/tests/test_array_dtype.py`, `bed_reader/tests/test_open_bed.py`, `bed_reader/tests/test_standardize.py`, `src/tests.rs`, `tests/tests_api.rs`, `tests/tests_api_cloud.rs` | Index edge cases, dtype policy, multi-chunk reads, standardizer accuracy, and CPU API behavior. |
+| Documentation and release notes (~340 lines) | `CHANGELOG.md`, `README.md`, `doc/source/conf.py`, `doc/source/index.rst`, `src/supplemental_documents/options_etc.md`, `examples/no_cloud.rs`, `AGENTS.md`, `RELEASING.md`, `useful.md` | CPU-only release wording, intersphinx retry behavior, user-facing API accuracy, and the final-release checklist. |
+| CI and packaging (~110 lines) | `.cargo/config.toml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Cargo.lock`, `Cargo.toml`, `pyproject.toml`, `uv.lock` | Edition 2024 with MSRV 1.85, MSRV-aware resolution, removed GPU build/release paths, dependency features, and artifact workflows. |
+
+An earlier version of this inventory described `b535ef3`. If that review is
+already done, only the code changed since then needs reading (~940 lines under
+`src`, `bed_reader`, `tests`, and `examples`; `git diff b535ef3 implement/cpu-only`):
+
+| Change | Commits | Files |
+| --- | --- | --- |
+| Edition 2024 migration (#44) | `4b5fba2` | `Cargo.toml`, `src/*.rs`, `examples/no_cloud.rs`, Rust tests (mechanical) |
+| Chunked positional reads and a thread pool per read (#45) | `d4a048d`, `ca5e025`, `f45152e`, `c7592df`, `7db1474`, `6bd890d`, `346c175` | `src/lib.rs`, `src/python_module.rs`, `src/tests.rs`, `tests/tests_api.rs`, `bed_reader/tests/test_open_bed.py` |
+| Unsupported explicit dtypes raise `ValueError` on every path | `6080012`, `19427ab`, `6e86d51` | `bed_reader/_dtype.py`, `bed_reader/_open_bed.py`, `bed_reader/tests/test_array_dtype.py` |
+| Constant fractional SNPs standardize to zero | `915b4c7` | `src/lib.rs`, `src/tests.rs`, `bed_reader/tests/test_standardize.py` |
+| Faster C-order standardization; f64 sums for float32 | `4952d78`, `9b831b0` | `src/lib.rs`, `bed_reader/tests/test_standardize.py` |
 
 ## PySnpTools
 
