@@ -205,7 +205,9 @@ def single_snp(
     :param xp: ``'numpy'`` (CPU) or ``'cupy'`` (NVIDIA GPU), as a name or module.
         None (default) uses the ``ARRAY_MODULE`` environment variable, then NumPy.
         Requesting CuPy without it installed raises ImportError. Two-kernel calls
-        warn and run on the CPU. See :doc:`/gpu` for setup and examples.
+        always run on the CPU in float64; they warn only when the requested backend
+        or precision (for example, CuPy or float32) requires that fallback. See
+        :doc:`/gpu` for setup and examples.
     :type xp: string or Python module
 
     :param count_A1: If it needs to read SNP data from a BED-formatted file, tells if it should count the number of A1
@@ -215,7 +217,8 @@ def single_snp(
     :param dtype: ``'float32'`` (recommended on a GPU) or ``'float64'``. None (default)
          uses the ``ARRAY_DTYPE`` environment variable, then float64. Float32 is faster,
          especially on consumer GPUs, but changes p-values slightly; compare against
-         float64 on representative data. Two-kernel calls warn and use float64.
+         float64 on representative data. Two-kernel calls use float64, warning only
+         when float32 or CuPy was requested.
          See :doc:`/gpu` for precision guidance.
     :type dtype: string or numpy dtype
 

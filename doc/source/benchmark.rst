@@ -50,8 +50,10 @@ Setup:
 * GPU: NVIDIA GeForce RTX 3060 (12 GB), a consumer card.
 * CPU: AMD Ryzen 9 7950X (16 cores, 32 threads), using 16 threads, which was
   faster than 8 or 32 in our tests.
-* Software: Ubuntu under WSL2 on Windows; FaST-LMM 1.1.0 pre-release code,
-  NumPy 2.5.5 and SciPy 1.18.1 (with their bundled OpenBLAS), and CuPy 14.2.0.
+* Software: Ubuntu under WSL2 on Windows; pre-release versions of FaST-LMM 1.1.0,
+  PySnpTools 1.1.0, and bed-reader 1.3.0 (published 1.3.0b3), NumPy 2.5.5 and SciPy 1.18.1
+  (with their bundled OpenBLAS), and CuPy 14.2.0. We will repeat the benchmark with
+  the final published releases.
 
 Where the time goes
 -------------------

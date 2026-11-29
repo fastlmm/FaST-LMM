@@ -7,8 +7,11 @@ Highlights:
 - **GPU and float32 for single-kernel `single_snp`.** With `xp="cupy", dtype="float32"`,
   it ran over 10 times as fast on an NVIDIA RTX 3060 as the default CPU float64, and
   about 5 times as fast as CPU float32, on a synthetic dataset with 14,925 individuals
-  and 100,000 SNPs. Install with `pip install "fastlmm[cupy]"`. A 12 GB card handles
-  about 20,000 individuals with a full-rank kernel. See the GPU guide.
+  and 100,000 SNPs (measured with pre-release versions of FaST-LMM 1.1.0, PySnpTools
+  1.1.0, and bed-reader 1.3.0; we will repeat the benchmark with the final releases).
+  Install with `pip install "fastlmm[cupy]"`. A 12 GB card handles about 20,000
+  individuals with a full-rank kernel. See the GPU guide, including its CUDA 13
+  requirements.
 - **Faster CPU float32.** CPU float32 `single_snp` builds its kernel in float32 and runs
   its eigendecomposition and low-rank SVD with SciPy's float32 LAPACK drivers (NumPy's
   `linalg` computes float32 inputs in float64). At the same thread count it ran about
@@ -34,12 +37,26 @@ Other changes:
   dtype, and a mismatch raises `ValueError`. Caches from 1.0 still work with float64.
 - Remove the unused `standardize_unit_python` and `standardize_beta_python` from
   `fastlmm.util.standardizer`; they predate PySnpTools and standardized constant
-  fractional SNPs to +/-1. Use PySnpTools' `Unit` and `Beta` standardizers.
+  fractional SNPs to +/-1. Use PySnpTools' standardizers on a `SnpData` instead:
+  `Unit().standardize(snpdata)` and `Beta(a, b).standardize(snpdata)` standardize
+  `snpdata.val` in place and return the same `SnpData`, where the old functions took
+  and returned a NumPy array. `standardize_unit_python(snps, returnStats=True)`
+  returned `(snps, mean, std)`, two 1-D arrays with a zero deviation reported as 1.0;
+  `Unit().standardize(snpdata, return_trained=True)` returns `(snpdata, trained)`,
+  where `trained.stats` is one array with a row per SNP (mean, deviation) and a
+  constant SNP's deviation is infinity. Constant SNPs still standardize to 0. Apply
+  the same statistics to other data with `trained.standardize(other_snpdata)`.
 - Fix a crash in heritability and mixing searches on nearly flat likelihoods, where
-  SciPy's `brent` rejected a grid bracket with `ValueError`. Results are unchanged
-  wherever the search succeeded before.
+  SciPy's `brent` rejected a grid bracket with `ValueError`. When evaluating the
+  likelihood again at a point gives a different value, the search now uses the
+  latest value, and two-kernel `single_snp` reports the `h2` from the same fit as the
+  chosen mixing (before, it could come from a different fit). Results are unchanged
+  when the likelihood gives the same value each time, apart from rounding (about
+  1e-15) in the last grid point of the chi-square mixture fit that `FastLmmSet` and
+  `snp_set` use for their null distribution.
 - Stop bundling the legacy FaST-LMM C++ program (`fastlmmc`), which shrinks the wheel
-  by about 40 MB. Its only use was `FastLmmSet` autoselect, which `snp_set` never used.
+  from about 9.5 MB (1.0.0) to 1.4 MB. Its only use was `FastLmmSet` autoselect, which
+  `snp_set` never used.
   Autoselect kept only the `filenull` SNPs that best predict the phenotype
   (FaST-LMM-Select), which gives poor control of type I error
   ([Widmer et al. 2014](https://doi.org/10.1038/srep06874)); FaST-LMM's
@@ -53,8 +70,11 @@ Other changes:
   linkage-disequilibrium-based pruning, and pass them as `filenull`. Jobs saved by
   earlier versions are checked the same way when they run. Without `filenull`,
   `autoselect` is ignored, as before.
-  `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's tests still compare against
-  `fastlmmc` 2.08 (Apache License 2.0) from the repository's `external/fastlmmc`.
+  `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's tests, including CI, compare
+  against saved `fastlmmc` reference outputs and do not run the executable.
+  `fastlmmc` 2.08 (Apache License 2.0) stays in the repository's `external/fastlmmc`
+  for regenerating those outputs and for a manual live comparison, which passed for
+  this release.
 - Require PySnpTools 1.1 and bed-reader 1.3. bed-reader now reads on the CPU only;
   PySnpTools copies the data to the GPU. The new `cupy` extra installs GPU support
   through PySnpTools.

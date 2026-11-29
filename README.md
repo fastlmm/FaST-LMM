@@ -41,6 +41,7 @@ FaST-LMM's single-kernel `single_snp` can run on an NVIDIA GPU, in float32 (stro
 On a synthetic dataset with 14,925 individuals and 100,000 SNPs, float32 on an RTX 3060
 ran over 10 times as fast as the default CPU float64, and about 5 times as fast as
 CPU float32. On the CPU alone, float32 ran about 2.5 times as fast as float64.
+These figures were measured with pre-release versions of FaST-LMM 1.1.0, PySnpTools 1.1.0, and bed-reader 1.3.0; we will repeat the benchmark with the final releases.
 See the [benchmark](https://fastlmm.github.io/FaST-LMM/benchmark.html) for details and how to reproduce it.
 
 Install the `cupy` extra:
@@ -57,8 +58,10 @@ results = single_snp(bed_fn, pheno_fn, covar=cov_fn, count_A1=False, xp="cupy", 
 
 Float32 changes p-values slightly, so compare against float64 on representative data
 when precision matters. Other FaST-LMM functions, including two-kernel `single_snp` and
-epistasis, warn and run on the CPU in float64. GPU support requires NVIDIA CUDA on
-x86-64 Windows or Linux, including WSL2. Python 3.15 is currently CPU-only: CuPy has
+epistasis, warn and run on the CPU in float64. GPU support requires NVIDIA CUDA 13
+(driver 580 or later) on x86-64 Windows or Linux, including WSL2; without a CUDA 13
+Toolkit installed, also install `"cupy-cuda13x[ctk]"` for NVIDIA's CUDA libraries.
+Python 3.15 is currently CPU-only: CuPy has
 no Python 3.15 wheel yet, so `pip install "fastlmm[cupy]"` fails there; install
 `fastlmm` without the extra.
 A 12 GB card handles about 20,000 individuals with a full-rank kernel, or about 50,000

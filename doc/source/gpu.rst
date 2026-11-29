@@ -10,7 +10,9 @@ individuals and 100,000 SNPs, single-kernel ``single_snp`` ran over 10 times as
 fast with float32 on an RTX 3060 as with the default CPU float64, and about 5 times
 as fast as CPU float32. On the CPU alone, float32 ran about 2.5 times as fast as
 float64. The CPU runs used 16 threads on a Ryzen 9 7950X. Most of the time goes to
-the eigendecomposition and the association tests, which run on the GPU. See the
+the eigendecomposition and the association tests, which run on the GPU. These
+figures were measured with pre-release versions of FaST-LMM 1.1.0, PySnpTools
+1.1.0, and bed-reader 1.3.0; we will repeat the benchmark with the final releases. See the
 :doc:`benchmark <benchmark>` for details and how to reproduce it.
 
 We recommend float32 for GPU work. Consumer GPUs like the RTX 3060 process float32
@@ -50,8 +52,15 @@ From a source checkout, run ``uv pip install ".[cupy]"`` in a fresh virtual
 environment instead. FaST-LMM requires PySnpTools 1.1.0 or later; pip installs it
 automatically.
 
-GPU support requires NVIDIA CUDA on x86-64 Windows or Linux, including WSL2. Linux
-GPU wheels require glibc 2.35 or later. Python 3.15 is currently CPU-only because
+GPU support requires an NVIDIA GPU on x86-64 Windows or Linux, including WSL2, and
+CUDA 13: the ``cupy`` extra installs CuPy for CUDA 13 (``cupy-cuda13x``), which needs
+an NVIDIA driver that supports CUDA 13 (version 580 or later). That CuPy package uses
+an installed CUDA 13 Toolkit. Without one, also install NVIDIA's CUDA libraries from
+PyPI::
+
+    pip install "fastlmm[cupy]" "cupy-cuda13x[ctk]"
+
+Python 3.15 is currently CPU-only because
 CuPy has no Python 3.15 wheel yet: ``pip install "fastlmm[cupy]"`` fails there, so
 install ``fastlmm`` without the extra. See
 `CuPy's installation guide <https://docs.cupy.dev/en/stable/install.html>`_ for
