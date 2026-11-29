@@ -82,8 +82,13 @@ jobs:
       - name: Build documentation from clean sources
         run: uv run --frozen --no-sync sphinx-build -W --keep-going -E -a -d "${{ runner.temp }}/doctrees" -b html doc/source "${{ runner.temp }}/generated-docs"
 
-      - name: Build wheel and source distribution
-        run: uv build --no-sources
+      # A plain `uv build` builds the wheel from the sdist, so build each
+      # distribution separately to compare a wheel built from the checkout.
+      - name: Build source distribution
+        run: uv build --sdist --no-sources
+
+      - name: Build wheel from the checkout
+        run: uv build --wheel --no-sources
 
       - name: Build wheel from the source distribution
         run: uv build --wheel --no-sources --out-dir sdist-dist dist/*.tar.gz

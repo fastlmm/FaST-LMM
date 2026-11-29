@@ -119,10 +119,16 @@ repository or GitHub Actions.
    The core notebook's slow two-kernel LRT remains a release check even when
    it is too expensive for routine PR CI. Historical notebooks are preserved
    and reported as excluded, never as passing tests.
-10. Build the source distribution and wheel without local source overrides:
+10. Build the source distribution and wheel without local source overrides.
+    Build them separately: a plain `uv build` builds the wheel from the source
+    distribution, not from the checkout. Then check that a wheel built from the
+    source distribution is identical:
 
     ```console
-    uv build --no-sources
+    uv build --sdist --no-sources
+    uv build --wheel --no-sources
+    uv build --wheel --no-sources --out-dir sdist-dist dist/*.tar.gz
+    cmp dist/*.whl sdist-dist/*.whl
     ```
 
 11. Inspect both artifact manifests for required metadata, licenses, sample
