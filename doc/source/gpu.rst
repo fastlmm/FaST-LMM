@@ -52,7 +52,8 @@ automatically.
 
 GPU support requires NVIDIA CUDA on x86-64 Windows or Linux, including WSL2. Linux
 GPU wheels require glibc 2.35 or later. Python 3.15 is currently CPU-only because
-CuPy has no Python 3.15 wheel yet. See
+CuPy has no Python 3.15 wheel yet: ``pip install "fastlmm[cupy]"`` fails there, so
+install ``fastlmm`` without the extra. See
 `CuPy's installation guide <https://docs.cupy.dev/en/stable/install.html>`_ for
 driver and CUDA setup. Omit ``[cupy]`` for CPU-only use.
 

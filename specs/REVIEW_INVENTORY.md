@@ -75,6 +75,24 @@ passed all 39 CI jobs (run 45417729712) and final source/GPU/artifact
 qualification on November 24. The subsequent release-record refresh changes
 documentation only and still requires its own final CI result.
 
+### PySnpTools 1.1.0 release-candidate fixes (November 28, 2026)
+
+Carl's last recorded batch approval is `8a9c624`; the candidate on PR #29 was
+`32f7704` (CI passed all 39 jobs). Two correctness regressions were found in
+separate review chats and fixed on branches from `32f7704`, to be integrated
+with the documentation commit `8af58fb` and pushed together:
+
+| Fix | Branch and commit | Status |
+| --- | --- | --- |
+| `sub_matrix` range indices: `np.arange` sized ranges in floating point, so a huge step could drop the only out-of-range element and the range was accepted (from `df052a3`). Now validated with exact integer arithmetic. | `range-index-validation`, `b6a897f` | Approved by Carl November 28. |
+| `UnitTrained` deviation validation: the check used `np.asarray(stats)`, which rejected CuPy stats (from `9d6f294`), and validated before converting to the SNP dtype, so float32 could turn a tiny deviation into zero or a large one into infinity. Now one check runs after conversion on every path. | `unittrained-deviation-validation`, `25df07e` | Approved by Carl November 28. |
+
+Integrated head `d57c62c` (`25df07e`, `26fb383` = `b6a897f`, and the documentation commit) was frozen by Carl on November 28. Combined local acceptance against published bed-reader 1.3.0 passed: 782 legacy tests; 352 pytest; 118 GPU tests with no skips; 20 BGEN; strict docs; wheel and sdist in clean environments (Python 3.11 and 3.14 with all extras, 150 tests each; Python 3.15 core, 43 tests).
+
+An outside review of `d57c62c` then found two small standardizer defects, which Carl approved fixing before release. Both fixes are in `87d195e`: `UnitTrained` CuPy stats are now reordered on the GPU, so a SNP subset or reordering no longer fails; and a positive deviation whose reciprocal overflows (float32 below about 2.9e-39, float64 below about 5.6e-309) is now rejected instead of turning values equal to the mean into NaN on the reciprocal-multiplying paths. Each regression test fails with only its fix reverted. The native bed-reader path has the same reciprocal overflow; it is deferred to bed-reader #49. Carl approved `87d195e` subject to combined acceptance, which passed with the same counts as above. `b8ea457` adds only the AGENTS.md release-discipline section.
+
+Final candidate `b8ea457`: CI passed all 39 jobs (run 46221066389). Carl merged PR #29 as `f702671` (tree identical to `b8ea457`), pushed tag `v1.1.0`, and approved the `pypi` deployment; release workflow 46275066161 passed. Checked after publishing: both PyPI files' SHA-256 match the workflow artifacts, and clean installs from PyPI passed the installed test modules on Python 3.11 with all extras (149 passed; 1 skipped, needing external QCTool) and Python 3.15 core (43 passed).
+
 The strict `xp=None` rule (commit `8f37851`, Carl's decision November 23):
 `xp=None` never copies an existing NumPy or CuPy array to the other module;
 constructors, `.val` assignment, and reads of in-memory values raise

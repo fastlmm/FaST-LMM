@@ -1,6 +1,6 @@
 # FaST-LMM release notes
 
-## 1.1.0 (in beta; changes since 1.0.0)
+## 1.1.0 (2026-11-29; changes since 1.0.0)
 
 Highlights:
 

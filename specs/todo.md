@@ -16,13 +16,9 @@ FaST-LMM 1.1.0 final:
 1. Carl tries the published 1.1.0b1 (released November 25 from tag `v1.1.0b1` on `gpu-bed-reader`; 1.1.0a1 is yanked). Fixes found go into 1.1.0b2 or the final release.
 2. When ready, open the PR from `gpu-bed-reader` to `main` (it closes #71, #72, and #73), wait for CI, and release 1.1.0 from `main` per `RELEASING.md`. Then replace the beta-pinned install commands as described above.
 
-bed-reader 1.3.0 final:
-
-- Refresh the bed-reader section of [REVIEW_INVENTORY.md](REVIEW_INVENTORY.md) (it still describes `b535ef3`) and confirm Carl's review covers the chunked reads, edition 2024, and the standardizer fixes. Then squash-merge `implement/cpu-only` into `main` (review with `git diff origin/main implement/cpu-only`) and close issues #44 and #45. Close issues #44 and #45 when the merge lands. Earlier qualification record (for `b535ef3`): `/mnt/c/deldir/bed-reader-cpu-split/REPORT.txt`.
-
 PySnpTools 1.1.0 final:
 
-- Merge `release/1.1.0b2` and the `cupy-sub-matrix` work into `main`; close PR #28 (superseded) and issue #26 (fixed); decide whether to delete the 1.1.0b1 handoff spec.
+- Carl to merge PySnpTools branch `post-1.1.0-cleanup` (`bbd6952`, deletes the 1.1.0b1 handoff and Python 3.14 support specs) into `main`.
 
 After each final release merges (before the Monday announcement, November 30):
 
@@ -104,6 +100,8 @@ Remember if the GPU work restarts:
 
 # Done
 
+- November 29, 2026: published PySnpTools 1.1.0 (PyPI: wheel and sdist). Carl merged PR #29 as `f702671`, tagged `v1.1.0`, and approved the `pypi` deployment (release workflow 46275066161). Both PyPI files' SHA-256 match the workflow artifacts; clean PyPI installs passed the installed tests on Python 3.11 (all extras) and 3.15 (core). Issue #26 and PR #28 closed with the merge. See [REVIEW_INVENTORY.md](REVIEW_INVENTORY.md) for the late `87d195e` standardizer fixes.
+- November 28, 2026: published bed-reader 1.3.0 (PyPI, 31 files; crates.io). Tag `v1.3.0` at `5f02b0f` (PR #47 merge, closing #44 and #45); release workflow 46210715998 passed all 68 qualification jobs, then Carl approved the `pypi` deployment and ran `cargo publish --locked`. Checked after publishing: every PyPI file's SHA-256 matches the qualified `wheels-all` artifact; the crates.io crate is byte-identical to the dry-run package from the tag; clean PyPI installs on Python 3.11 and 3.15 read, read as float64, and read sparse; a fresh Cargo project round-trips a file on stable Rust and Rust 1.85. The Rust install instructions did not say to add ndarray 0.16 (a plain `cargo add ndarray` gets 0.17, and the examples fail with E0308); docs PR bed-reader #48 fixes them and marks the Python 3.15/Windows ARM64 spec as released.
 - November 25, 2026: published FaST-LMM 1.1.0b1 (Carl pushed tag `v1.1.0b1` at `5843ef3` on `gpu-bed-reader` and approved the PyPI deployment; release workflow 45717145229 passed; full CI 45714024683 passed on `001f80f`). Carl yanked 1.1.0a1. Smoke tests of the published packages: InstallTest minitests (including a new CPU float32 check) passed locally, and the GPU Quick start passed on the RTX 3060. The InstallTest matrix runs from its `beta-1.1` branch.
 - November 25, 2026: decided (Carl) not to confirm the CPU float32 speedup on MKL or Accelerate; the docs tie the figure to the measured configuration.
 - November 25, 2026: confirmed the runner-coverage item is done: both READMEs explain the two runners and their overlap, and FaST-LMM's `conftest.py` keeps old setup and benchmark files out of pytest collection.
