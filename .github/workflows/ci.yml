@@ -260,6 +260,12 @@ jobs:
       - name: Verify the lockfile
         run: uv lock --check
 
+      - name: Simulate generated test output
+        # The test suites write into the package (fastlmm/inference/tests/tempout/);
+        # the build must exclude such output, which the content check verifies.
+        shell: bash
+        run: mkdir -p fastlmm/inference/tests/tempout && echo generated > fastlmm/inference/tests/tempout/sentinel.txt
+
       - name: Build wheel and source distribution
         run: uv build --no-sources
 
@@ -269,6 +275,10 @@ jobs:
       - name: Compare direct and sdist-derived wheels
         shell: bash
         run: cmp dist/*.whl sdist-dist/*.whl
+
+      - name: Check distribution contents
+        shell: bash
+        run: python tests/check_artifact_contents.py dist/*.whl dist/*.tar.gz
 
       - name: Upload distributions and smoke test
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

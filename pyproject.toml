@@ -129,6 +129,7 @@ module-root = ""
 source-include = ["AUTHORS.txt"]
 source-exclude = [
     "/fastlmm/**/.working/**",
+    "/fastlmm/**/tempout/**",
     "/fastlmm/**/*.pyproj",
     "/fastlmm/**/*.sln",
     "/fastlmm/association/sampleInput.txt",
@@ -146,6 +147,7 @@ source-exclude = [
 ]
 wheel-exclude = [
     "/fastlmm/**/.working/**",
+    "/fastlmm/**/tempout/**",
     "/fastlmm/**/*.pyproj",
     "/fastlmm/**/*.sln",
     "/fastlmm/association/sampleInput.txt",

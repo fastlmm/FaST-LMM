@@ -129,6 +129,9 @@ repository or GitHub Actions.
     data, hashdown files, native executables, and package data. Confirm that
     development files, caches, notebooks, and generated output are absent unless
     intentionally distributed.
+    `python tests/check_artifact_contents.py dist/*.whl dist/*.tar.gz` (also run
+    by CI and the release workflow) fails on generated test output or any file
+    not tracked by Git; the build backend does not read `.gitignore`.
 12. Install and test the exact wheel and source distribution in clean
     environments on the oldest and newest supported Python versions, outside
     the source checkout and without the repository on `PYTHONPATH`.
