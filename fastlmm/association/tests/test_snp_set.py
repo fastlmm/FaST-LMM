@@ -4,8 +4,10 @@ import unittest
 import os.path
 import sys
 import doctest
+import pickle
 
 from fastlmm.association import snp_set
+from fastlmm.association.FastLmmSet import FastLmmSet
 # from pysnptools.util.mapreduce1.runner import Local
 import fastlmm.util.util as ut
 
@@ -193,10 +195,80 @@ class TestSnpSet(unittest.TestCase):
             return windows_fn
 
 
+class TestFastLmmSetAutoselect(unittest.TestCase):
+    """FastLmmSet's autoselect ran the legacy C++ program, removed in FaST-LMM 1.1.
+
+    Before 1.1, autoselect defaulted to True, so a call with filenull and no autoselect
+    must not silently switch to using all filenull SNPs.
+    """
+
+    def _entries(self, **overrides):
+        datasets = os.path.join(
+            os.path.dirname(os.path.realpath(__file__)), "../../../tests/datasets"
+        )
+        entries = dict(
+            test="sc_davies",
+            outfile=os.path.join(TestSnpSet.tempout_dir, "autoselect.txt"),
+            phenofile=os.path.join(datasets, "phenSynthFrom22.23.N300.txt"),
+            alt_snpreader=os.path.join(datasets, "all_chr.maf0.001.N300"),
+            altset_list=os.path.join(datasets, "set_input.small.txt"),
+            covarfile=None,
+            filenull=os.path.join(datasets, "all_chr.maf0.001.chr22.23.N300.bed"),
+            mindist=0,
+            idist=2,
+            nperm=0,
+            nullModel={"link": "linear", "effect": "mixed"},
+            altModel={"link": "linear", "effect": "mixed"},
+        )
+        entries.update(overrides)
+        return entries
+
+    def test_filenull_requires_explicit_autoselect(self):
+        with self.assertRaisesRegex(ValueError, "requires an explicit autoselect"):
+            FastLmmSet(**self._entries())
+
+    def test_filenull_rejects_none_autoselect(self):
+        with self.assertRaisesRegex(ValueError, "requires an explicit autoselect"):
+            FastLmmSet(**self._entries(autoselect=None))
+
+    def test_filenull_rejects_autoselect_true(self):
+        with self.assertRaisesRegex(ValueError, "was removed in FaST-LMM 1.1"):
+            FastLmmSet(**self._entries(autoselect=True))
+
+    def test_filenull_accepts_autoselect_false(self):
+        fast_lmm_set = FastLmmSet(**self._entries(autoselect=False))
+        self.assertIs(fast_lmm_set.autoselect, False)
+
+    def test_autoselect_ignored_without_filenull(self):
+        for autoselect in (True, False, None):
+            with self.subTest(autoselect=autoselect):
+                entries = self._entries(filenull=None)
+                if autoselect is not None:
+                    entries["autoselect"] = autoselect
+                FastLmmSet(**entries)
+
+    def test_restored_job_is_checked_before_reading_filenull(self):
+        # Unpickling skips __init__, so a job saved by an older FaST-LMM (where
+        # autoselect defaulted to True) reaches run_once without constructor checks.
+        for state, message in (
+            ({"autoselect": True}, "was removed in FaST-LMM 1.1"),
+            ({"autoselect": None}, "requires an explicit autoselect"),
+            ({}, "requires an explicit autoselect"),
+        ):
+            with self.subTest(state=state):
+                fast_lmm_set = FastLmmSet(**self._entries(autoselect=False))
+                del fast_lmm_set.__dict__["autoselect"]
+                fast_lmm_set.__dict__.update(state)
+                restored = pickle.loads(pickle.dumps(fast_lmm_set))
+                with self.assertRaisesRegex(ValueError, message):
+                    restored.run_once()
+
+
 def getTestSuite():
 
     suite1 = unittest.TestLoader().loadTestsFromTestCase(TestSnpSet)
-    return unittest.TestSuite([suite1])
+    suite2 = unittest.TestLoader().loadTestsFromTestCase(TestFastLmmSetAutoselect)
+    return unittest.TestSuite([suite1, suite2])
 
 
 if __name__ == "__main__":

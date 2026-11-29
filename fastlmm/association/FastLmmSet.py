@@ -56,8 +56,15 @@ class FastLmmSet:  # implements IDistributable
         idist=1         : the index of the position index to use with mindist
                             1 : genomic distance
                             2 : base-pair distance
-        autoselect = False  : Removed in FaST-LMM 1.1; True raises ValueError. To use a
-                              selected set of SNPs, pass them as filenull.
+        autoselect      : Required (True or False) when filenull is given; ignored otherwise.
+                              False uses all SNPs in filenull. True ran the legacy FaST-LMM C++
+                              autoselect, which kept the filenull SNPs that best predict the
+                              phenotype (FaST-LMM-Select). It was removed in FaST-LMM 1.1 because
+                              it gives poor control of type I error (doi:10.1038/srep06874), and
+                              True now raises ValueError. Choose SNPs without the phenotype, for
+                              example by linkage-disequilibrium-based pruning, and pass them as
+                              filenull. Before 1.1, autoselect defaulted to True, so it no longer
+                              has a default.
         test="lrt"      :['sc_davies', 'sc_mom', 'sc_liuskat','sc_daviesskat','sc_all','lrt','lrt_up']
         nperm = 10       : number of pemutations per test
         npermabs = None : absolutely number of permutations
@@ -75,7 +82,7 @@ class FastLmmSet:  # implements IDistributable
         self.mpheno = 1
         self.mindist = 2.0
         self.idist = 1
-        self.autoselect = False
+        self.autoselect = None  # no default: see _check_autoselect
         self.extractSim = None
         self.nperm = 10  # used to permute the data in order to get empirical distrib of null for param fitting of null; these are global
         self.npermabs = None  # used instead of nperm to compute an at least this many permutations (I say at least because it is # of perms per test)
@@ -118,11 +125,7 @@ class FastLmmSet:  # implements IDistributable
 
         self.__dict__.update(entries)
         self._check_entries(entries)
-        if self.autoselect:
-            raise ValueError(
-                "FastLmmSet autoselect, which ran the legacy FaST-LMM C++ program to choose "
-                "background SNPs, was removed in FaST-LMM 1.1. Pass the chosen SNPs as filenull."
-            )
+        self._check_autoselect()
         self._ran_once = False
         self.addpostifx_to_outfile()
 
@@ -1066,8 +1069,38 @@ class FastLmmSet:  # implements IDistributable
 
     #     return result
 
+    def _check_autoselect(self):
+        # autoselect only ever affected the null SNPs read from filenull, so without
+        # filenull any value is accepted, as before FaST-LMM 1.1.
+        if getattr(self, "filenull", None) is None:
+            return
+        # Use getattr because a job pickled by an older FaST-LMM is restored without
+        # running __init__; setSNPs0 repeats this check for such jobs.
+        autoselect = getattr(self, "autoselect", None)
+        if autoselect is None:
+            raise ValueError(
+                "FastLmmSet requires an explicit autoselect when filenull is given. "
+                "Before FaST-LMM 1.1, autoselect defaulted to True, which kept only the "
+                "filenull SNPs that best predict the phenotype (FaST-LMM-Select). That "
+                "selection was removed in FaST-LMM 1.1 because it gives poor control of "
+                "type I error (Widmer et al. 2014, doi:10.1038/srep06874). Pass "
+                "autoselect=False to use all SNPs in filenull, or choose SNPs without "
+                "using the phenotype, for example by linkage-disequilibrium-based pruning, "
+                "and pass them as filenull."
+            )
+        if autoselect:
+            raise ValueError(
+                "FastLmmSet autoselect was removed in FaST-LMM 1.1. It kept only the "
+                "filenull SNPs that best predict the phenotype (FaST-LMM-Select), which "
+                "gives poor control of type I error (Widmer et al. 2014, "
+                "doi:10.1038/srep06874). Choose SNPs without using the phenotype, for "
+                "example by linkage-disequilibrium-based pruning, and pass them as "
+                "filenull with autoselect=False."
+            )
+
     def setSNPs0(self):
         logging.info("Reading SNPs0")
+        self._check_autoselect()
         root, ext = os.path.splitext(self.filenull)
         if ext.lower() == ".bed":
             snp_set = CreateSnpSetReaderForFileNull(self.extractSim)

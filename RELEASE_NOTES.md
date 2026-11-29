@@ -39,9 +39,20 @@ Other changes:
   SciPy's `brent` rejected a grid bracket with `ValueError`. Results are unchanged
   wherever the search succeeded before.
 - Stop bundling the legacy FaST-LMM C++ program (`fastlmmc`), which shrinks the wheel
-  by about 40 MB. Its only use was `FastLmmSet(autoselect=True)`, an undocumented
-  option that `snp_set` never used; `autoselect` now defaults to `False`, and `True`
-  raises `ValueError` (pass the chosen SNPs as `filenull` instead).
+  by about 40 MB. Its only use was `FastLmmSet` autoselect, which `snp_set` never used.
+  Autoselect kept only the `filenull` SNPs that best predict the phenotype
+  (FaST-LMM-Select), which gives poor control of type I error
+  ([Widmer et al. 2014](https://doi.org/10.1038/srep06874)); FaST-LMM's
+  [publications](https://fastlmm.github.io/) already recommended
+  linkage-disequilibrium-based pruning instead. `FastLmmSet` documented `autoselect`
+  with a default of `True`, so autoselect ran whenever `filenull` was given without
+  `autoselect`. To avoid silently changing the analysis, `FastLmmSet` now requires an
+  explicit `autoselect` whenever `filenull` is given: `False` uses all SNPs in
+  `filenull`, as before, while `True` or an omitted `autoselect` raises `ValueError`.
+  Choose null SNPs without using the phenotype, for example by
+  linkage-disequilibrium-based pruning, and pass them as `filenull`. Jobs saved by
+  earlier versions are checked the same way when they run. Without `filenull`,
+  `autoselect` is ignored, as before.
   `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's tests still compare against
   `fastlmmc` 2.08 (Apache License 2.0) from the repository's `external/fastlmmc`.
 - Require PySnpTools 1.1 and bed-reader 1.3. bed-reader now reads on the CPU only;
