@@ -167,3 +167,16 @@ exclude the generated feature-selection files. The reviewed dependency-bound
 and lockfile edits are in `5318980`. The artifacts built with those edits
 still have the existing `1.1.0a1` version and are local test
 artifacts. Platform CI and GPU acceptance remain open.
+
+### FaST-LMM 1.1.0 release-candidate fixes (November 29, 2026)
+
+Review of `3b6265f..16a8faa` (PR #76) found two correctness problems and several packaging and documentation errors. Carl approved both fixes, which separate review chats committed from `16a8faa`; the release coordinator integrated them and made the packaging and documentation fixes:
+
+| Commit | Change | Status |
+| --- | --- | --- |
+| `f2f76e3` (= `30e9596`, `fastlmmset-autoselect-explicit`) | `FastLmmSet` requires an explicit `autoselect` when `filenull` is given: 1.0 documented `autoselect` with a default of `True`, so an omitted `autoselect` would have silently switched from FaST-LMM-Select to all null SNPs. Restored (pickled) jobs are checked before reading `filenull`. | Approved by Carl November 29. |
+| `0d86cbf` (= `45d495c`, `mingrid-fallback-correctness`) | `minimize1D` uses each point's latest evaluation and builds its grid with `linspace`; two-kernel `single_snp` pairs `h2` with the chosen mixing's fit. Independent check: on every production default grid the old and new grids are identical (except the chi-square mixture's upper point, which the old grid overshot by 8.9e-16), and with deterministic objectives the old and new optimizers return bit-identical results with the same number of evaluations. | Approved by Carl November 29. |
+| `21ad983` | Exclude generated `tempout` test output from the wheel and sdist (`uv_build` ignores `.gitignore`); `tests/check_artifact_contents.py` fails on generated or untracked packaged files, run in CI (with a simulated tempout file) and the release workflow. | Packaging fix requested by Carl. |
+| `e5226a1` | Release notes and docs: wheel size 9.5 MB to 1.4 MB; CUDA 13 and driver 580 instead of glibc 2.35 (CuPy, bed-reader, and the other compiled dependencies need at most glibc 2.28), and `cupy-cuda13x[ctk]` without an installed toolkit (verified in a clean environment without the system toolkit); saved `fastlmmc` reference outputs; two-kernel warnings; standardizer migration; pre-release benchmark versions; the optimizer fix's result changes. | Documentation fixes requested by Carl. |
+
+Combined acceptance at `f876ab3` (identical to `e5226a1` apart from `RELEASE_NOTES.md`, which is not packaged), against published bed-reader 1.3.0 and PySnpTools 1.1.0: canonical suite 255 tests; backend, dtype, and GPU pytest 55 passed with no skips; the three changed test modules 103 passed; strict docs; the direct and sdist-derived wheels identical, and both artifacts contain only tracked files; wheel and sdist in clean environments on Python 3.11 and 3.14 with all extras (smoke test and GPU float32 against CPU float64, max difference in log10 P 5.8e-6) and Python 3.15 core.
