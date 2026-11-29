@@ -46,6 +46,56 @@ class TestSingleSnp(unittest.TestCase):
 
     tempout_dir = "tempout/single_snp"
 
+    def test_mixing_and_h2_use_the_same_fit_after_bracket_rejection(self):
+        # Keep the production grid and mixing code, and perturb only the inner fit.
+        from importlib import import_module
+
+        association = import_module("fastlmm.association.single_snp")
+        zero = np.zeros((1, 1))
+        one = np.ones((1, 1))
+
+        for use_design in (True, False):
+            for better_endpoint in (True, False):
+                with self.subTest(use_design=use_design, better_endpoint=better_endpoint):
+                    seen = False
+
+                    def inner_fit(*, G, K, **kwargs):
+                        nonlocal seen
+                        mixing = G[0, 1] ** 2 if G is not None else K[0, 0]
+                        h2 = mixing
+                        if better_endpoint:
+                            nll = 1 + 1e-12 * (mixing - 0.42) ** 2
+                            if abs(mixing - 0.5) < 1e-15:
+                                if seen:
+                                    nll = 1 - 1e-15
+                                    h2 = 0.25
+                                seen = True
+                        else:
+                            nll = 1 + 1e-8 * (mixing - 0.49) ** 2
+                            if abs(mixing - 0.4) < 1e-15 and not seen:
+                                seen = True
+                                nll = 1 - 1e-9
+                                h2 = 0.25
+                        model = unittest.mock.Mock()
+                        model.findH2.return_value = {"nLL": np.array([nll]), "h2": h2}
+                        return model
+
+                    with patch.object(association, "lmm_cov", side_effect=inner_fit):
+                        if use_design:
+                            mixing, h2 = association._find_mixing_from_Gs(
+                                np.empty((1, 2)), one, zero, one, None, one, np
+                            )
+                        else:
+                            mixing, h2 = association._find_mixing_from_Ks(
+                                np.empty((1, 1)), one, zero, one, None, one, np
+                            )
+
+                    if better_endpoint:
+                        self.assertEqual((mixing, h2), (0.5, 0.25))
+                    else:
+                        self.assertAlmostEqual(mixing, 0.49, places=3)
+                        self.assertAlmostEqual(mixing, h2)
+
     def test_match_cpp(self):
         """
         match

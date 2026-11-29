@@ -1801,7 +1801,7 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
     import fastlmm.util.mingrid as mingrid
 
     assert h2 is None, "if mixing is None, expect h2 to also be None"
-    resmin = [None]
+    h2_by_fit = {}
 
     def f(
         mixing,
@@ -1818,18 +1818,19 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
         _mix_from_Gs(G, G0_standardized_val, G1_standardized_val, mixing)
         lmm = lmm_cov(X=covar, Y=y, G=G, K=None, inplace=True, xp=xp)
         result = lmm.findH2()
-        if (resmin[0] is None) or (result["nLL"] < resmin[0]["nLL"]):
-            resmin[0] = result
+        nll = np.asarray(result["nLL"]).item()
+        assert not np.isnan(nll), "nLL should be a number (not a NaN)"
+        # A reevaluation can give a different fit at the same mixing value.
+        h2_by_fit[mixing, nll] = result["h2"]
         logging.info(
             "mixing_from_Gs\t{0}\th2\t{1}\tnLL\t{2}".format(
                 mixing, result["h2"], result["nLL"]
             )
         )
         # logging.info("reporter:counter:single_snp,find_mixing_from_Gs_count,1")
-        assert not np.isnan(result["nLL"]), "nLL should be a number (not a NaN)"
-        return result["nLL"]
+        return nll
 
-    mixing, nLL = mingrid.minimize1D(
+    mixing, nll = mingrid.minimize1D(
         f=f, nGrid=10, minval=0.0, maxval=1.0, verbose=False
     )
 
@@ -1837,8 +1838,7 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
         assert mixing.ndim == 1 and mixing.shape[0] == 1
         mixing = mixing[0]
 
-    h2 = resmin[0]["h2"]
-    return mixing, h2
+    return mixing, h2_by_fit[mixing, nll]
 
 
 def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
@@ -1846,7 +1846,7 @@ def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
     import fastlmm.util.mingrid as mingrid
 
     assert h2 is None, "if mixing is None, expect h2 to also be None"
-    resmin = [None]
+    h2_by_fit = {}
 
     def f(mixing, K0_val=K0_val, K1_val=K1_val, covar=covar, y=y, **kwargs):
         if not isinstance(mixing, (int, int, float, complex)):
@@ -1856,26 +1856,26 @@ def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
         _mix_from_Ks(K, K0_val, K1_val, mixing)
         lmm = lmm_cov(X=covar, Y=y, G=None, K=K, inplace=True, xp=xp)
         result = lmm.findH2()
-        if (resmin[0] is None) or (result["nLL"] < resmin[0]["nLL"]):
-            resmin[0] = result
+        nll = np.asarray(result["nLL"]).item()
+        assert not np.isnan(nll), "nLL should be a number (not a NaN)"
+        # A reevaluation can give a different fit at the same mixing value.
+        h2_by_fit[mixing, nll] = result["h2"]
         logging.debug(
             "mixing_from_Ks\t{0}\th2\t{1}\tnLL\t{2}".format(
                 mixing, result["h2"], result["nLL"]
             )
         )
         # logging.info("reporter:counter:single_snp,find_mixing_from_Ks_count,1")
-        assert not np.isnan(result["nLL"]), "nLL should be a number (not a NaN)"
-        return result["nLL"]
+        return nll
 
-    mixing, nLL = mingrid.minimize1D(
+    mixing, nll = mingrid.minimize1D(
         f=f, nGrid=10, minval=0.0, maxval=1.0, verbose=False
     )
 
     if not isinstance(mixing, (int, int, float, complex)):
         assert mixing.ndim == 1 and mixing.shape[0] == 1
         mixing = mixing[0]
-    h2 = resmin[0]["h2"]
-    return mixing, h2
+    return mixing, h2_by_fit[mixing, nll]
 
 
 #!!!later move these to _Mixing
