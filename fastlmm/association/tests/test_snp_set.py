@@ -5,6 +5,8 @@ import os.path
 import sys
 import doctest
 import pickle
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastlmm.association import snp_set
 from fastlmm.association.FastLmmSet import FastLmmSet
@@ -79,6 +81,48 @@ class TestSnpSet(unittest.TestCase):
         self.assertTrue(
             out, msg
         )  # msg='Files %s and %s are different.' % (tmpOutfile, referenceOutfile))
+
+    def test_lrt_preserves_legacy_qq_grid(self):
+        from fastlmm.association.tests.Cv import Cv
+        from fastlmm.util import mingrid
+        from fastlmm.util.stats import chi2mixture
+
+        def minimize_on_legacy_grid(f, nGrid, minval, maxval):
+            step = (maxval - minval) / nGrid
+            grid = np.arange(minval, maxval + step, step)
+            return mingrid.minimize1D(f, evalgrid=grid)
+
+        datasets = os.path.join(self.currentFolder, "../../../tests/datasets")
+        settings = dict(
+            test_snps=os.path.join(datasets, "all_chr.maf0.001.N300"),
+            set_list=os.path.join(datasets, "set_input.23.txt"),
+            pheno=os.path.join(datasets, "phenSynthFrom22.23.N300.txt"),
+            seed=42,
+        )
+        # This one-set fit can use a single null quantile for two parameters.
+        # Compare the same observed and permuted statistics using the
+        # original coordinates, since last-bit rounding can affect the fit.
+        reference_optimizer = SimpleNamespace(minimize1D=minimize_on_legacy_grid)
+        for background in (None, os.path.join(datasets, "all_chr.maf0.001.chr22.23.N300.bed")):
+            with self.subTest(background=background):
+                with patch.object(Cv, "lrtpvals_qqfit", wraps=Cv.lrtpvals_qqfit) as qq_fit:
+                    actual = snp_set(
+                        **settings, G0=background, output_file_name=self.file_name("qq_actual.txt")
+                    )
+                qq_fit.assert_called_once()
+                with patch.object(chi2mixture, "mingrid", reference_optimizer):
+                    expected_p, *_ = Cv.lrtpvals_qqfit(*qq_fit.call_args.args, **qq_fit.call_args.kwargs)
+
+                self.assertEqual(actual.SetId.tolist(), ["set23"])
+                actual_p = actual["P-value"].to_numpy()
+                np.testing.assert_array_equal(np.isnan(actual_p), np.isnan(expected_p))
+                np.testing.assert_array_equal(actual_p == 0, expected_p == 0)
+                positive = np.isfinite(expected_p) & (expected_p > 0)
+                np.testing.assert_array_equal(np.isfinite(actual_p) & (actual_p > 0), positive)
+                np.testing.assert_allclose(
+                    np.log10(actual_p[positive]), np.log10(expected_p[positive]),
+                    rtol=0, atol=1e-8,
+                )
 
     def test_three(self):
         logging.info("TestSnpSet test_three")
@@ -255,13 +299,18 @@ class TestFastLmmSetAutoselect(unittest.TestCase):
             ({"autoselect": None}, "requires an explicit autoselect"),
             ({}, "requires an explicit autoselect"),
         ):
-            with self.subTest(state=state):
-                fast_lmm_set = FastLmmSet(**self._entries(autoselect=False))
-                del fast_lmm_set.__dict__["autoselect"]
-                fast_lmm_set.__dict__.update(state)
-                restored = pickle.loads(pickle.dumps(fast_lmm_set))
-                with self.assertRaisesRegex(ValueError, message):
-                    restored.run_once()
+            for initialized in (False, True):
+                with self.subTest(state=state, initialized=initialized):
+                    fast_lmm_set = FastLmmSet(**self._entries(autoselect=False))
+                    del fast_lmm_set.__dict__["autoselect"]
+                    fast_lmm_set.__dict__.update(state)
+                    fast_lmm_set._ran_once = initialized
+                    restored = pickle.loads(pickle.dumps(fast_lmm_set))
+                    before = pickle.dumps(restored)
+                    for _ in range(2):
+                        with self.assertRaisesRegex(ValueError, message):
+                            restored.run_once()
+                        self.assertEqual(pickle.dumps(restored), before)
 
 
 def getTestSuite():

@@ -62,29 +62,29 @@ def minimize1D(
             return (*minimum, evalgrid, resultgrid)
         return minimum
 
-    # Use the original grid to choose search intervals, but replace any
-    # candidate's old value when the objective is reevaluated at that point.
-    candidates = dict(zip(evalgrid, resultgrid))
+    # Keep the original grid values by index. Repeated coordinates can
+    # have distinct supplied values until the objective is reevaluated there.
+    updates = dict.fromkeys(evalgrid)
 
     def evaluate(point):
         # Scalarize one-element arrays without changing the objective's precision.
         value = np.asarray(f(point)).reshape(())[()]
-        if point in candidates:
-            candidates[point] = value
+        if point in updates:
+            updates[point] = value
         return value
 
     def consider(refinement):
         point, value = refinement[:2]
         # The optimizer can return a previously sampled grid point. In that
         # case keep the value from its latest evaluation.
-        candidates.setdefault(point, value)
+        updates.setdefault(point, value)
 
     if check_boundaries:
         if verbose:
             print("checking grid point boundaries to see if further search is required")
-        if resultgrid[0] < resultgrid[1]:
+        if evalgrid[0] < evalgrid[1] and resultgrid[0] < resultgrid[1]:
             consider(opt.fminbound(evaluate, evalgrid[0], evalgrid[1], full_output=True))
-        if resultgrid[-1] < resultgrid[-2]:
+        if evalgrid[-2] < evalgrid[-1] and resultgrid[-1] < resultgrid[-2]:
             consider(opt.fminbound(evaluate, evalgrid[-2], evalgrid[-1], full_output=True))
 
     if verbose:
@@ -97,9 +97,17 @@ def minimize1D(
             # onebrent = True
             consider(_refine_triplet(evaluate, left, middle, right))
 
-    minimum = min(candidates.items(), key=lambda candidate: candidate[1])
+    values = np.asarray([
+        original if updates.get(point) is None else updates[point]
+        for point, original in zip(evalgrid, resultgrid)
+    ])
+    winner = values.argmin()
+    minimum = (evalgrid[winner], values[winner])
+    for point, value in updates.items():
+        if value is not None and value < minimum[1]:
+            minimum = (point, value)
     if return_grid:
-        return (*minimum, evalgrid, np.asarray([candidates[point] for point in evalgrid]))
+        return (*minimum, evalgrid, values)
     return minimum
 
 
@@ -142,14 +150,10 @@ def evalgrid1D(f, evalgrid=None, nGrid=10, minval=0.0, maxval=0.99999, dimF=0):
     --------------------------------------------------------------------------
     """
     if evalgrid is None:
-        if nGrid < 1:
-            raise ValueError("nGrid must be positive")
-        if not 0 <= maxval - minval <= np.finfo(float).max:
-            raise ValueError("optimization bounds must form a finite, ordered interval")
-        if minval == maxval:
-            evalgrid = np.asarray([minval], dtype=float)
-        else:
-            evalgrid = np.linspace(minval, maxval, nGrid + 1)
+        # Keep the original grid coordinates and dtype. Even last-bit
+        # changes can change the fitted chi-square mixture for SNP sets.
+        step = (maxval - minval) / nGrid
+        evalgrid = np.arange(minval, maxval + step, step)
     if dimF:
         resultgrid = np.ones((evalgrid.shape[0], dimF)) * 9999999999999.0
     else:

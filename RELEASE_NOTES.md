@@ -50,10 +50,8 @@ Other changes:
   SciPy's `brent` rejected a grid bracket with `ValueError`. When evaluating the
   likelihood again at a point gives a different value, the search now uses the
   latest value, and two-kernel `single_snp` reports the `h2` from the same fit as the
-  chosen mixing (before, it could come from a different fit). Results are unchanged
-  when the likelihood gives the same value each time, apart from rounding (about
-  1e-15) in the last grid point of the chi-square mixture fit that `FastLmmSet` and
-  `snp_set` use for their null distribution.
+  chosen mixing (before, it could come from a different fit). Grid generation
+  retains its previous coordinates and precision.
 - Stop bundling the legacy FaST-LMM C++ program (`fastlmmc`), which shrinks the wheel
   from about 9.5 MB (1.0.0) to 1.4 MB. Its only use was `FastLmmSet` autoselect, which
   `snp_set` never used.

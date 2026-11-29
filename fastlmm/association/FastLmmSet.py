@@ -1075,7 +1075,7 @@ class FastLmmSet:  # implements IDistributable
         if getattr(self, "filenull", None) is None:
             return
         # Use getattr because a job pickled by an older FaST-LMM is restored without
-        # running __init__; setSNPs0 repeats this check for such jobs.
+        # running __init__; run_once checks those jobs before using their state.
         autoselect = getattr(self, "autoselect", None)
         if autoselect is None:
             raise ValueError(
@@ -1177,6 +1177,7 @@ class FastLmmSet:  # implements IDistributable
         Loading datasets (but not SNPs for alternative), etc. that we want to do only once no mater how many times we call 'run_test' and then perhaps 'reduce'.
         """
 
+        self._check_autoselect()
         if self.calseed is not None:
             self._seed = utilx.combineseeds(self.calseed, self.mainseed)
             # self._seed = self.calseed ^ self.mainseed
