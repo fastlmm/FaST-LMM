@@ -45,13 +45,20 @@ Other changes:
   `Unit().standardize(snpdata, return_trained=True)` returns `(snpdata, trained)`,
   where `trained.stats` is one array with a row per SNP (mean, deviation) and a
   constant SNP's deviation is infinity. Constant SNPs still standardize to 0. Apply
-  the same statistics to other data with `trained.standardize(other_snpdata)`.
+  the same statistics to other data with `trained.standardize(other_snpdata)`. A SNP
+  with no observed values, which the old functions set to 0 (with a NaN mean and
+  deviation), raises `ValueError` in PySnpTools; remove such SNPs first.
 - Fix a crash in heritability and mixing searches on nearly flat likelihoods, where
   SciPy's `brent` rejected a grid bracket with `ValueError`. When evaluating the
   likelihood again at a point gives a different value, the search now uses the
-  latest value, and two-kernel `single_snp` reports the `h2` from the same fit as the
-  chosen mixing (before, it could come from a different fit). Grid generation
-  retains its previous coordinates and precision.
+  latest value. The search grids are unchanged, and otherwise the searches return
+  the same results as before.
+- Two-kernel `single_snp` now reports the `h2` from the same fit as the chosen
+  mixing value. Before, when the likelihood was equally good at several nearby mixing
+  values, it could report the `h2` from one of those fits and the mixing from
+  another. In such cases `h2` and the p-values change slightly; in our tests, the
+  mixing value was unchanged, `h2` changed by up to 3e-8, and p-values by up to
+  about 1e-7 (relative).
 - Stop bundling the legacy FaST-LMM C++ program (`fastlmmc`), which shrinks the wheel
   from about 9.5 MB (1.0.0) to 1.4 MB. Its only use was `FastLmmSet` autoselect, which
   `snp_set` never used.
@@ -68,9 +75,11 @@ Other changes:
   linkage-disequilibrium-based pruning, and pass them as `filenull`. Jobs saved by
   earlier versions are checked the same way when they run. Without `filenull`,
   `autoselect` is ignored, as before.
-  `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's tests, including CI, compare
-  against saved `fastlmmc` reference outputs and do not run the executable.
-  `fastlmmc` 2.08 (Apache License 2.0) stays in the repository's `external/fastlmmc`
+  `fastlmm.util.run_fastlmmc` is removed. FaST-LMM's canonical test suite and CI
+  compare against saved `fastlmmc` reference outputs and do not run the executable
+  (plain `pytest` also collects one older test that runs it).
+  `fastlmmc` 2.08 (Apache License 2.0; its binaries also contain Intel oneMKL, Intel
+  OpenMP, and zlib under their own licenses) stays in the repository's `external/fastlmmc`
   for regenerating those outputs and for a manual live comparison, which passed for
   this release.
 - Require PySnpTools 1.1 and bed-reader 1.3. bed-reader now reads on the CPU only;

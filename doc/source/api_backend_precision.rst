@@ -154,8 +154,9 @@ orders can still round differently while using the same dtype.
 The November 18 numerical investigation retained an independent float64 fitted-h2
 comparison failure: maximum synthetic absolute delta log10(P) was ``5.36e-8``
 against ``2e-8``. Shared CPU64 h2 reduced it to ``2.49e-14``. Mouse float32
-CuPy eigensolver differences reached about ``0.0004`` in log10(P); the concrete
-example and its precision limitations are described in :doc:`gpu`.
+CuPy eigensolver differences reached about ``0.0004`` in log10(P) on the GPU path of
+that time. With the released GPU path the largest observed difference is about
+``0.0006``; :doc:`gpu` gives that example and its precision limitations.
 These are historical controls, not passing strict comparisons or universal error
 bounds. The investigation's original epistasis float32 failures also remain
 recorded. Routing epistasis to CPU/float64 does not fix or qualify its float32

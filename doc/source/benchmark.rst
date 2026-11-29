@@ -139,9 +139,9 @@ CPU float32. These are observed differences on this dataset, not guarantees; see
 How big can it go?
 ------------------
 
-GPU memory, not speed, sets the limit. On a 12 GB card, about 20,000 individuals
-fit with a full-rank kernel, or about 50,000 individuals with an 8,000-SNP
-low-rank kernel. See :ref:`gpu-memory` for the rule of thumb.
+GPU memory, not speed, sets the limit. On a 12 GB card, 20,000 individuals fit
+with a full-rank kernel, as did 50,000 individuals with a 5,000-SNP low-rank
+kernel. See :ref:`gpu-memory` for the rule of thumb.
 
 Try it yourself
 ---------------

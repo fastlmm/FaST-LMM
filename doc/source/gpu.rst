@@ -89,10 +89,13 @@ recover precision already lost in the float32 decomposition.
 
    Float32 results differ from float64, and GPU float32 can differ more than CPU
    float32 because GPU and CPU solvers round differently. On the mouse dataset
-   (1,940 individuals), the largest difference was about 0.0004 in log10(p), about 0.09%
-   relative error in the p-value. That is one observed example, not a bound for
-   other data. Check representative results, including associations near your
-   significance threshold, and use float64 when you need closer agreement.
+   (1,940 individuals, default leave-one-chromosome-out with fitted h2), the largest
+   difference from CPU float64 was about 0.0006 in log10(p) for GPU float32, about
+   0.13% relative error in the p-value (for SNP rs13479446, 2.0891e-87 versus
+   2.0919e-87), and about 0.0003 for CPU float32. These are observed examples
+   (FaST-LMM 1.1.0 with CuPy 14.2.0 on an RTX 3060), not bounds for other data.
+   Check representative results, including associations near your significance
+   threshold, and use float64 when you need closer agreement.
 
 Float64 works on GPUs, but it can be much slower than float32 on consumer GPUs
 (data-center GPUs such as the A100 and H100 have fast float64). When you use float64
@@ -176,10 +179,11 @@ Memory
 ------
 
 A float32 run needs about 28 bytes × individuals × the smaller of individuals and
-kernel SNPs, plus about 1 GB. On a 12 GB card, that is about 20,000 individuals with
-a full-rank kernel, or, with a low-rank kernel, about 50,000 individuals with 8,000
-kernel SNPs. Larger runs fail on Linux; on Windows and WSL2 they borrow system memory
-and run much more slowly.
+kernel SNPs, plus about 1 GB. On a 12 GB card under WSL2, 20,000 individuals with a
+full-rank kernel fit in GPU memory, as did 50,000 individuals with a 5,000-SNP
+low-rank kernel; 50,000 individuals with 10,000 kernel SNPs did not. On Windows and
+WSL2, larger runs borrow system memory and run much more slowly. On native Linux,
+we expect them to fail with an out-of-memory error, but we have not tested that.
 
 The dense kernel is individuals by individuals, and the decomposition, CuPy's memory pool,
 and temporary products need GPU memory too. ``GB_goal`` sets how many test SNPs are
@@ -197,4 +201,7 @@ columns ``SNP``, ``sid_index``, ``Chr``, ``GenDist``, ``ChrPos``, ``PValue``,
 (``show_snp_fract_var_exp=True`` adds ``SnpFractVarExpl``). With multiple
 phenotypes there is one row per SNP and phenotype, with ``Pheno`` and
 ``PhenoCount`` columns. ``output_file_name`` also writes the results as
-tab-delimited text. See :func:`.single_snp` for every option.
+tab-delimited text. With leave-one-chromosome-out (the default), ``sid_index``
+counts from 0 within each chromosome, so match the rows of two runs (for example,
+GPU and CPU) on ``SNP``, not ``sid_index``. See :func:`.single_snp` for every
+option.

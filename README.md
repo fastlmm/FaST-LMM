@@ -64,8 +64,8 @@ Toolkit installed, also install `"cupy-cuda13x[ctk]"` for NVIDIA's CUDA librarie
 Python 3.15 is currently CPU-only: CuPy has
 no Python 3.15 wheel yet, so `pip install "fastlmm[cupy]"` fails there; install
 `fastlmm` without the extra.
-A 12 GB card handles about 20,000 individuals with a full-rank kernel, or about 50,000
-individuals with an 8,000-SNP low-rank kernel; the guide gives the general rule.
+A 12 GB card handled 20,000 individuals with a full-rank kernel, and 50,000
+individuals with a 5,000-SNP low-rank kernel; the guide gives the general rule.
 See the [GPU guide](https://github.com/fastlmm/FaST-LMM/blob/main/doc/source/gpu.rst)
 for setup, defaults, caching, and limitations.
 
