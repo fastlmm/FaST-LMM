@@ -52,7 +52,11 @@ Other changes:
   SciPy's `brent` rejected a grid bracket with `ValueError`. When evaluating the
   likelihood again at a point gives a different value, the search now uses the
   latest value. The search grids are unchanged, and otherwise the searches return
-  the same results as before.
+  the same results as before, with one exception: with NumPy 1.x and float32
+  effects, `fastlmm.association.meta_analysis.RandomEffects` fits the same `tau`
+  but now always returns it as a scalar, where 1.0.0 sometimes returned a
+  one-element array, so its REML p-values can differ by up to about 4e-5
+  (relative). With NumPy 2 they are unchanged.
 - Two-kernel `single_snp` now reports the `h2` from the same fit as the chosen
   mixing value. Before, when the likelihood was equally good at several nearby mixing
   values, it could report the `h2` from one of those fits and the mixing from

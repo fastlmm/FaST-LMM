@@ -203,5 +203,6 @@ phenotypes there is one row per SNP and phenotype, with ``Pheno`` and
 ``PhenoCount`` columns. ``output_file_name`` also writes the results as
 tab-delimited text. With leave-one-chromosome-out (the default), ``sid_index``
 counts from 0 within each chromosome, so match the rows of two runs (for example,
-GPU and CPU) on ``SNP``, not ``sid_index``. See :func:`.single_snp` for every
-option.
+GPU and CPU) on ``SNP``, not ``sid_index``; with multiple phenotypes, match them on
+both ``SNP`` and ``Pheno``. This assumes the SNP IDs are unique. See
+:func:`.single_snp` for every option.
