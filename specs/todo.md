@@ -4,27 +4,17 @@ todo000 This is the main todo. Only the human can remove this opening instructio
 
 Items are ordered by what to do next. Agents may maintain the task list, moving completed work to the Done section and removing its original entry.
 
-When stable 1.1.0 is available on PyPI for each package, replace the beta-pinned
-GPU install commands in the PySnpTools and FaST-LMM READMEs, docs, and project
-website with `pip install "pysnptools[cupy]"` and `pip install "fastlmm[cupy]"`
-as appropriate. Verify each command in a fresh environment.
+Open items (tidied November 30, 2026), in order:
 
-Open items (tidied November 25, 2026), in order:
+Before the announcement (Carl, November 30):
 
-FaST-LMM 1.1.0 final:
-
-1. Carl tries the published 1.1.0b1 (released November 25 from tag `v1.1.0b1` on `gpu-bed-reader`; 1.1.0a1 is yanked). Fixes found go into 1.1.0b2 or the final release.
-2. When ready, open the PR from `gpu-bed-reader` to `main` (it closes #71, #72, and #73), wait for CI, and release 1.1.0 from `main` per `RELEASING.md`. Then replace the beta-pinned install commands as described above.
-
-PySnpTools 1.1.0 final:
-
-- Carl to merge PySnpTools branch `post-1.1.0-cleanup` (`bbd6952`, deletes the 1.1.0b1 handoff and Python 3.14 support specs) into `main`.
-
-After each final release merges (before the Monday announcement, November 30):
-
-- Run CI on `main` by hand (`gh workflow run ci.yml --ref main -R fastlmm/<repo>`) for FaST-LMM and PySnpTools, so the new docs and README CI badges show passing. CI does not rerun after a merge, FaST-LMM's `main` has never run CI ("no status"), and PySnpTools' last `main` run (November 13) was cancelled ("failing"). bed-reader's badge already passes.
+- Run CI on `main` by hand (`gh workflow run ci.yml --ref main -R fastlmm/<repo>`) for FaST-LMM and PySnpTools, so the new docs and README CI badges show passing. CI does not run on pushes to `main`, FaST-LMM's `main` has never run CI ("no status"), and PySnpTools' last `main` run (November 13) was cancelled ("failing"). bed-reader's badge already passes.
+- Remaining `RELEASING.md` checks after publishing FaST-LMM 1.1.0: the InstallTest scenarios (its matrix still runs from the `beta-1.1` branch), building or deploying the website and checking its rendered pages and links, and closing or updating the issues and pull requests the release resolved.
 
 Not release blockers:
+
+- Harden `fastlmm.association.tests.test_api_policy.TestApiPolicy.test_unqualified_worker_overrides_use_cpu64` (failed once, November 29, 2026, in Core windows-11-arm Python 3.15 on PR #76 at `0ff6527`, run 46339347856, job 141587044085; the rerun passed, and the release went ahead). After `heritability_spatial_correction` with a two-worker spawn `ProcessPoolExecutor`, the test found no new trace record from a worker (line 565). Likely cause, not confirmed because the log does not print process IDs: `_PolicyBed` appends each worker's records to `fallback-workers.<pid>.jsonl`, the test counts only files that did not exist before the call, and Windows reuses process IDs, so a worker that gets an earlier subtest worker's ID appends to an existing file that the test ignores. Fix: count new lines per file, or give each call its own trace directory; check the other `*.jsonl` trace checks in `test_api_policy.py` (around lines 673 and 763) for the same pattern. Original log, job metadata, and analysis: `~/deldir/fastlmm-1.1.0/ci-failure-arm315-2026-11-29/`.
+- `tools/synthetic-benchmark/plot_benchmark.py` reads a `summary.json` that its docstring says `driver_synthetic.py` writes, but the driver does not write it. For the 1.1.0 figure it was written by `~/deldir/fastlmm-1.1.0/write_benchmark_summary.py` from the per-run JSON files.
 
 - Deferred from the FaST-LMM 1.1.0 release-candidate reviews (November 29, 2026). 1.1.0 keeps this preexisting behavior on purpose; changing any of it changes results, so compare `snp_set`, `FastLmmSet`, `RandomEffects`, and `single_snp` outputs before and after.
   - Grid overshoot: `fastlmm.util.mingrid.evalgrid1D` builds its grid with `np.arange(minval, maxval + step, step)`, which can end past `maxval`, by rounding (the chi-square mixture fit's grid ends at 5.000000000000001, not 5) or by a whole step when `maxval` is float32 (`meta_analysis.RandomEffects` with float32 effects can get 12 points, the last at 1.1 times `maxval`). A `np.linspace` grid was tried and reverted (45eba83) because even last-bit grid changes change SNP-set p-values (next item).
@@ -109,6 +99,9 @@ Remember if the GPU work restarts:
 
 # Done
 
+- November 30, 2026: updated the benchmark page, its Manhattan figure, the GPU guide, the README, and the release notes with the benchmark of the released FaST-LMM 1.1.0, PySnpTools 1.1.0, and bed-reader 1.3.0 (November 29; results in `~/.cache/synthetic-bed/benchmark-results/2026-11-29-v1.1.0/`, log `~/deldir/fastlmm-1.1.0/benchmark-2026-11-29.log`). Medians at 16 CPU threads: CPU float64 408.5 s, CPU float32 157.6 s, GPU float32 30.7 s (13.3x); 16 threads again beat 8 and 32. Per-SNP results are byte-identical to the November 25 pre-release run, but times were 2–8% longer (CPU float64 +8%; cause not established). CPU float64's three runs spanned 398.5–420.6 s.
+- November 30, 2026: confirmed no beta-pinned install commands remain in the PySnpTools and FaST-LMM READMEs and docs or on the project website; with 1.1.0 final on PyPI, `pip install "pysnptools[cupy]"` and `pip install "fastlmm[cupy]"` resolve to the releases. Clean PyPI installs of `fastlmm[cupy,hdf5,bgen]==1.1.0` passed on Python 3.11 and 3.14 (GPU float32 against CPU float64 within 5.8e-6 in log10 P), core on 3.15, and from the sdist on 3.14. PySnpTools `post-1.1.0-cleanup` (`bbd6952`) is on PySnpTools `main`.
+- November 29–30, 2026: published FaST-LMM 1.1.0 (PyPI: wheel and sdist). Carl merged PR #76 (`gpu-bed-reader`, closing #71, #72, and #73) as `50ca8ee`, whose tree is identical to the accepted candidate `0ff6527`; annotated tag `v1.1.0` at `50ca8ee`; release workflow 46345665713 passed and Carl approved the `pypi` deployment. Both PyPI files' SHA-256 match the locally accepted artifacts (wheel `d70e321e…6bd6`, sdist `65a5bb47…5c21`), and both have attestations. Final acceptance at `0ff6527` against published bed-reader 1.3.0 and PySnpTools 1.1.0, including GPU tests, passed; see [REVIEW_INVENTORY.md](REVIEW_INVENTORY.md). The one CI failure on the candidate (windows-11-arm, Python 3.15) passed on rerun; its hardening is in Next.
 - November 29, 2026: published PySnpTools 1.1.0 (PyPI: wheel and sdist). Carl merged PR #29 as `f702671`, tagged `v1.1.0`, and approved the `pypi` deployment (release workflow 46275066161). Both PyPI files' SHA-256 match the workflow artifacts; clean PyPI installs passed the installed tests on Python 3.11 (all extras) and 3.15 (core). Issue #26 and PR #28 closed with the merge. See [REVIEW_INVENTORY.md](REVIEW_INVENTORY.md) for the late `87d195e` standardizer fixes.
 - November 28, 2026: published bed-reader 1.3.0 (PyPI, 31 files; crates.io). Tag `v1.3.0` at `5f02b0f` (PR #47 merge, closing #44 and #45); release workflow 46210715998 passed all 68 qualification jobs, then Carl approved the `pypi` deployment and ran `cargo publish --locked`. Checked after publishing: every PyPI file's SHA-256 matches the qualified `wheels-all` artifact; the crates.io crate is byte-identical to the dry-run package from the tag; clean PyPI installs on Python 3.11 and 3.15 read, read as float64, and read sparse; a fresh Cargo project round-trips a file on stable Rust and Rust 1.85. The Rust install instructions did not say to add ndarray 0.16 (a plain `cargo add ndarray` gets 0.17, and the examples fail with E0308); docs PR bed-reader #48 fixes them and marks the Python 3.15/Windows ARM64 spec as released.
 - November 25, 2026: published FaST-LMM 1.1.0b1 (Carl pushed tag `v1.1.0b1` at `5843ef3` on `gpu-bed-reader` and approved the PyPI deployment; release workflow 45717145229 passed; full CI 45714024683 passed on `001f80f`). Carl yanked 1.1.0a1. Smoke tests of the published packages: InstallTest minitests (including a new CPU float32 check) passed locally, and the GPU Quick start passed on the RTX 3060. The InstallTest matrix runs from its `beta-1.1` branch.

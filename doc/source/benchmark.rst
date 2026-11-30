@@ -10,8 +10,8 @@ NVIDIA GPUs. CuPy runs FaST-LMM's matrix products and eigendecomposition through
 NVIDIA's cuBLAS and cuSOLVER libraries.
 
 .. image:: images/benchmark_manhattan.png
-   :alt: Manhattan plots of the same analysis on the CPU in float64 (6 minutes 19 seconds)
-         and the GPU in float32 (29 seconds). The two plots look identical.
+   :alt: Manhattan plots of the same analysis on the CPU in float64 (6 minutes 49 seconds)
+         and the GPU in float32 (31 seconds). The two plots look identical.
 
 .. list-table::
    :header-rows: 1
@@ -21,17 +21,19 @@ NVIDIA's cuBLAS and cuSOLVER libraries.
      - Seconds
      - Speedup
    * - CPU, float64 (the default)
-     - 379
+     - 409
      - 1×
    * - CPU, float32
-     - 154
-     - 2.5×
+     - 158
+     - 2.6×
    * - **GPU, float32**
-     - **29**
+     - **31**
      - **13×**
 
-Times are medians of three runs after a warm-up run; the runs varied by less than
-5%.
+Times are medians of three runs after a warm-up run, measured on November 29, 2026.
+The three runs of each configuration were within 6% of one another: CPU float64
+took 399 to 421 seconds, CPU float32 155 to 158 seconds, and GPU float32 30 to 32
+seconds.
 
 What was measured
 -----------------
@@ -50,10 +52,9 @@ Setup:
 * GPU: NVIDIA GeForce RTX 3060 (12 GB), a consumer card.
 * CPU: AMD Ryzen 9 7950X (16 cores, 32 threads), using 16 threads, which was
   faster than 8 or 32 in our tests.
-* Software: Ubuntu under WSL2 on Windows; pre-release versions of FaST-LMM 1.1.0,
-  PySnpTools 1.1.0, and bed-reader 1.3.0 (published 1.3.0b3), NumPy 2.5.5 and SciPy 1.18.1
-  (with their bundled OpenBLAS), and CuPy 14.2.0. We will repeat the benchmark with
-  the final published releases.
+* Software: Ubuntu under WSL2 on Windows and Python 3.14; FaST-LMM 1.1.0 (its
+  release tag), PySnpTools 1.1.0 and bed-reader 1.3.0 (from PyPI), NumPy 2.5.5 and
+  SciPy 1.18.1 (with their bundled OpenBLAS), and CuPy 14.2.0.
 
 Where the time goes
 -------------------
@@ -68,28 +69,28 @@ Where the time goes
    * - Read genotypes
      - 1.6
      - 0.9
-     - 4.2 [#copy]_
+     - 3.6 [#copy]_
    * - Build kernel
-     - 36.8
-     - 20.3
-     - 4.7
+     - 38.4
+     - 19.8
+     - 5.1
    * - Eigendecomposition
-     - 164.9
-     - 75.3
-     - 11.9
+     - 172.1
+     - 77.7
+     - 13.2
    * - Fit h2
-     - 65.9
-     - 2.7
-     - 0.4
+     - 71.5
+     - 2.8
+     - 0.3
    * - Test SNPs
-     - 108.6
-     - 54.0
-     - 7.1
+     - 123.5
+     - 54.7
+     - 7.6
 
 Smaller stages, such as standardizing the SNPs, take the rest of each total.
 
-.. [#copy] Genotypes are decoded on the CPU and copied to the GPU; the copy is about
-   half of this.
+.. [#copy] Genotypes are decoded on the CPU and copied to the GPU; the copy is more
+   than half of this.
 
 Are the results the same?
 -------------------------

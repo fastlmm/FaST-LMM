@@ -8,12 +8,12 @@ library. NumPy on the CPU remains the default.
 **Over 10× faster with GPU and float32.** On a synthetic dataset with 14,925
 individuals and 100,000 SNPs, single-kernel ``single_snp`` ran over 10 times as
 fast with float32 on an RTX 3060 as with the default CPU float64, and about 5 times
-as fast as CPU float32. On the CPU alone, float32 ran about 2.5 times as fast as
+as fast as CPU float32. On the CPU alone, float32 ran about 2.6 times as fast as
 float64. The CPU runs used 16 threads on a Ryzen 9 7950X. Most of the time goes to
 the eigendecomposition and the association tests, which run on the GPU. These
-figures were measured with pre-release versions of FaST-LMM 1.1.0, PySnpTools
-1.1.0, and bed-reader 1.3.0; we will repeat the benchmark with the final releases. See the
-:doc:`benchmark <benchmark>` for details and how to reproduce it.
+figures were measured with the released FaST-LMM 1.1.0, PySnpTools 1.1.0, and
+bed-reader 1.3.0. See the :doc:`benchmark <benchmark>` for details and how to
+reproduce it.
 
 We recommend float32 for GPU work. Consumer GPUs like the RTX 3060 process float32
 arithmetic much faster than float64. Float32 changes p-values slightly, so compare against float64 on representative

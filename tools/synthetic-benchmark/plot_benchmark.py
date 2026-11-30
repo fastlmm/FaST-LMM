@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_RESULTS = Path.home() / ".cache" / "synthetic-bed" / "benchmark-results" / "2026-11-25-dev-checkouts"
+DEFAULT_RESULTS = Path.home() / ".cache" / "synthetic-bed" / "benchmark-results" / "2026-11-29-v1.1.0"
 DEFAULT_OUTPUT = ROOT / "doc" / "source" / "images" / "benchmark_manhattan.png"
 GENOME_WIDE = 5e-8
 TOP_COUNT = 5
