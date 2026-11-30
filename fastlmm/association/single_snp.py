@@ -1,3 +1,5 @@
+from contextlib import contextmanager, nullcontext
+from copy import copy
 # flake8: noqa: E501
 
 import logging
@@ -18,12 +20,14 @@ from fastlmm.inference.fastlmm_predictor import (
     _SnpTrainTest,
 )
 from fastlmm.inference.lmm_cov import LMM as lmm_cov
+from fastlmm.util._precision import array_dtype, dtype_environment
+from fastlmm.util._backend import workflow_lock, cpu64_scope, cpu64_if, cpu64_required, cpu64_runner
 from pysnptools.kernelreader import Identity as KernelIdentity
 from pysnptools.kernelreader import KernelData, SnpKernel
 from pysnptools.snpreader import Bed, Pheno, SnpData
 from pysnptools.standardizer import DiagKtoN
 from pysnptools.standardizer import Identity as SS_Identity
-from pysnptools.standardizer import Standardizer, Unit
+from pysnptools.standardizer import Unit
 from pysnptools.util import create_directory_if_necessary
 from pysnptools.util.intrangeset import IntRangeSet
 from pysnptools.util.mapreduce1 import map_reduce
@@ -31,6 +35,11 @@ warnings.filterwarnings("ignore", message="Input line .* contained no data and w
 
 # !!!LATER add warning here (and elsewhere) K0 or K1.sid_count < test_snps.sid_count,
 #  might be a covar mix up.(but only if a SnpKernel
+# ARRAY_MODULE is process-wide. Serialize overlapping workflows so one call
+# cannot restore the environment while another call still depends on it.
+_array_module_lock = workflow_lock
+
+
 def single_snp(
     test_snps,
     pheno,
@@ -58,6 +67,7 @@ def single_snp(
     random_seed=0,
     xp=None,
     count_A1=None,
+    dtype=None,
 ):
     r"""
     Function performing single SNP GWAS using cross validation over the chromosomes and REML. Will reorder and intersect IIDs as needed.
@@ -104,9 +114,10 @@ def single_snp(
            The covariate information
            can be any `SnpReader <http://fastlmm.github.io/PySnpTools/#snpreader-snpreader>`_.
            If given, leave_out_one_chrom must be True.
-           Both covar and covar_by_chrom can be given.
+           Both covar and covar_by_chrom can be given. Sample IDs are aligned before
+           combining their values on the backend selected by xp.
            Missing values are not supported.
-    :type covar_by_chrom: a `SnpReader <http://fastlmm.github.io/PySnpTools/#snpreader-snpreader>`_ or a string
+    :type covar_by_chrom: dict mapping chromosome numbers to covariate readers
 
     :param leave_out_one_chrom: Perform single SNP GWAS via cross validation over the chromosomes. Default to True.
            (Warning: setting False can cause proximal contamination.)
@@ -115,15 +126,17 @@ def single_snp(
     :param output_file_name: Name of file to write results to, optional. If not given, no output file will be created. The output format is tab-delimited text.
     :type output_file_name: file name
 
-    :param h2: A parameter to LMM learning, optional
-            If not given will search for best value.
+    :param h2: Heritability parameter, optional. If not given, searches for the best
+            value. A scalar is repeated for every phenotype; a NumPy array supplies
+            one value per phenotype.
             If mixing is unspecified, then h2 must also be unspecified.
-    :type h2: number
+    :type h2: number or numpy.ndarray
 
     :param log_delta: a re-parameterization of h2 provided for backwards compatibility. h2 is 1./(exp(log_delta)+1)
     :type log_delta: number
 
-    :param show_snp_fract_var_exp: The output will always show 'EffectSize'. If show_snp_fract_var_exp is True, then the output will also show 'SnpFractVarExp'.
+    :param show_snp_fract_var_exp: The output always includes 'EffectSize'. If True,
+            also includes the column 'SnpFractVarExpl'.
             EffectSize and SnpFractVarExp are different measures of fraction of variance explained.
             The first uses all variance of the phenotype in the denominator, whereas the second uses variance of the phenotype after
             removing the effects of population structure and family relatedness. Specifically,
@@ -141,10 +154,18 @@ def single_snp(
                 The file contains the S and U from the decomposition of the training matrix and other values.
                 It is in Python's np.savez (\*.npz) format.
                 Calls using the same cache file should have the same inputs (pheno, K0, K1, covar) but test_snps can differ.
+                Model arrays must match the requested dtype; otherwise ValueError is raised.
+                Older float32 caches that used the previous phenotype residual cutoff must be rebuilt.
+                An explicit h2 overrides the cached fit. If a cache was created with a given h2,
+                omitting h2 in a later call fits it. An explicit mixing that disagrees with
+                the cached mixing raises ValueError. See :doc:`/gpu` for a cache example.
     :type cache_file: file name
 
-    :param GB_goal: gigabytes of memory the run should use, optional. If not given, will read the test_snps in blocks the same size as the kernel,
-        which is memory efficient with little overhead on computation time.
+    :param GB_goal: Optional blocking memory target in GiB, not a hard GPU limit.
+        Estimates assume eight bytes per value even for float32, include fixed
+        overhead, and can increase the requested target with a warning to maintain
+        the minimum block size. Without a target, uses the kernel/factor size to
+        choose test SNP blocks. See :doc:`/gpu` for allocation limits.
     :type GB_goal: number
 
     :param interact_with_snp: index of a covariate to perform an interaction test with.
@@ -176,25 +197,38 @@ def single_snp(
     :type random_threshold: number between 0 and 1
 
     :param random_seed: Seed used to assign a random values to rows. Used with random_threshold.
-    :type random_threshold: integer
+    :type random_seed: integer
 
     :param map_reduce_outer: If true (default), divides work by chromosome. If false, divides test_snp work into chunks.
     :type map_reduce_outer: bool
 
-    :param xp: The array module to use (optional), for example, 'numpy' (normal CPU-based module)
-               or 'cupy' (GPU-based module). If not given, will try to read
-               from the ARRAY_MODULE environment variable. If not given and ARRAY_MODULE is not set,
-               will use numpy. If 'cupy' is requested, will
-               try to 'import cupy'. If that import fails, will revert to numpy.
-               If two kernels are given, will ignore this and use 'numpy'
+    :param xp: ``'numpy'`` (CPU) or ``'cupy'`` (NVIDIA GPU), as a name or module.
+        None (default) uses the ``ARRAY_MODULE`` environment variable, then NumPy.
+        Requesting CuPy without it installed raises ImportError. Two-kernel calls
+        always run on the CPU in float64; they warn only when the requested backend
+        or precision (for example, CuPy or float32) requires that fallback. See
+        :doc:`/gpu` for setup and examples.
     :type xp: string or Python module
-    :rtype: Python module
 
     :param count_A1: If it needs to read SNP data from a BED-formatted file, tells if it should count the number of A1
          alleles (the PLINK standard) or the number of A2 alleles. False is the current default, but in the future the default will change to True.
     :type count_A1: bool
 
-    :rtype: Pandas dataframe with one row per test SNP. Columns include "PValue"
+    :param dtype: ``'float32'`` (recommended on a GPU) or ``'float64'``. None (default)
+         uses the ``ARRAY_DTYPE`` environment variable, then float64. Float32 is faster,
+         especially on consumer GPUs, but changes p-values slightly; compare against
+         float64 on representative data. Two-kernel calls use float64, warning only
+         when float32 or CuPy was requested.
+         See :doc:`/gpu` for precision guidance.
+    :type dtype: string or numpy dtype
+
+    :returns: CPU pandas DataFrame sorted by PValue, with one row per retained
+        SNP/phenotype pair. Multiple phenotypes add Pheno and PhenoCount. Optional
+        filters can remove rows.
+    :rtype: pandas.DataFrame
+    :raises ValueError: Unsupported dtype, unsafe float32 covariate/phenotype
+        magnitude, or cached model dtype/explicit mixing mismatch.
+    :raises ImportError: CuPy requested but not installed.
 
     :Example:
 
@@ -219,25 +253,33 @@ def single_snp(
     if force_full_rank and force_low_rank:
         raise Exception("Can't force both full rank and low rank")
 
-    if K1 or G1:  # If 2nd kernel given, use numpy
-        xp = "numpy"
+    has_second_kernel = K1 is not None or G1 is not None
+    cpu_only = has_second_kernel or cpu64_required()
+    with _workflow_array_module(xp, has_second_kernel=has_second_kernel, dtype=dtype) as xp:
+        dtype = array_dtype() if cpu_only else array_dtype(dtype)
+        if cpu_only:
+            runner = cpu64_runner(runner, "single_snp")
+        if dtype not in (np.float64, np.float32):
+            raise ValueError(f"dtype must be 'float64' or 'float32', not '{dtype}'")
 
-    if output_file_name is not None:
-        os.makedirs(Path(output_file_name).parent, exist_ok=True)
+        from fastlmm.util._gpu_warnings import warn_gpu_float64
+        warn_gpu_float64(dtype, xp)
 
-    xp = pstutil.array_module(xp)
-    with patch.dict("os.environ", {"ARRAY_MODULE": xp.__name__}) as _:
+        if output_file_name is not None:
+            os.makedirs(Path(output_file_name).parent, exist_ok=True)
+
         assert test_snps is not None, "test_snps must be given as input"
         test_snps = _snps_fixup(test_snps, count_A1=count_A1)
-        pheno = _pheno_fixup(pheno, count_A1=count_A1).read()
-        good_values_per_iid = (pheno.val == pheno.val).sum(axis=1)
+        pheno = _cpu_user_data(_pheno_fixup(pheno, count_A1=count_A1))
+        # Keep raw phenotype precision on the CPU until range validation.
+        good_values_per_iid = pstutil.asnumpy((pheno.val == pheno.val).sum(axis=1))
         assert not np.any(
             (good_values_per_iid > 0) * (good_values_per_iid < pheno.sid_count)
         ), "With multiple phenotypes, an individual's values must either be all missing or have no missing."
         pheno = pheno[
             good_values_per_iid > 0, :
         ]  # drop individuals with no good pheno values.
-        covar = _pheno_fixup(covar, iid_if_none=pheno.iid, count_A1=count_A1)
+        covar = _cpu_user_data(_pheno_fixup(covar, iid_if_none=pheno.iid, count_A1=count_A1))
 
         if not leave_out_one_chrom:
             assert (
@@ -283,7 +325,7 @@ def single_snp(
                 pvalue_threshold=pvalue_threshold,
                 random_threshold=random_threshold,
                 random_seed=random_seed,
-                xp=xp,
+                dtype=dtype,
             )
             if pvalue_threshold is None and random_threshold is None:
                 sid_index_range = IntRangeSet(frame["sid_index"])
@@ -312,9 +354,10 @@ def single_snp(
                 else:
                     input_files.append(Ki)
 
+            @cpu64_if(cpu_only)
             def nested_closure(chrom):
+                _check_worker_dtype(dtype)
                 logging.info(f"working on chrom {chrom}")
-                xp = pstutil.array_module()
                 test_snps_chrom = test_snps[:, test_snps.pos[:, 0] == chrom]
                 covar_chrom = _create_covar_chrom(covar, covar_by_chrom, chrom)
                 cache_file_chrom = (
@@ -358,7 +401,7 @@ def single_snp(
                     pvalue_threshold=pvalue_threshold,
                     random_threshold=random_threshold,
                     random_seed=random_seed,
-                    xp=xp,
+                    dtype=dtype,
                 )
                 return distributable
 
@@ -388,6 +431,32 @@ def single_snp(
             )
 
     return frame
+
+
+@contextmanager
+def _workflow_array_module(xp, has_second_kernel, dtype=None):
+    # Resolve defaults only after any preceding workflow restores its environment.
+    # Keep selection, two-kernel coercion, and restoration under the same lock.
+    with nullcontext() if cpu64_required() else _array_module_lock:
+        dtype = array_dtype(dtype)
+        if dtype not in (np.dtype("float32"), np.dtype("float64")):
+            raise ValueError(f"dtype must be 'float64' or 'float32', not '{dtype}'")
+        if has_second_kernel or cpu64_required():
+            # Unsupported GPU requests do not require importing CuPy before
+            # selecting the declared CPU fallback. Explicit arguments still
+            # override environment defaults, including invalid old defaults.
+            requested_module = os.environ.get("ARRAY_MODULE", "numpy") if xp is None else (
+                xp if isinstance(xp, str) else getattr(xp, "__name__", None)
+            )
+            if requested_module not in ("numpy", "cupy"):
+                raise ValueError(f"invalid array module {requested_module!r}; expected numpy or cupy")
+            api = "single_snp (two kernels); second kernel K1 or G1" if has_second_kernel else "single_snp (CPU64 workflow)"
+            with cpu64_scope(api, backend=requested_module, dtype=dtype):
+                yield np
+        else:
+            xp = pstutil.array_module(xp)
+            with patch.dict("os.environ", {"ARRAY_MODULE": xp.__name__, **dtype_environment(dtype)}):
+                yield xp
 
 
 overhead_gig = 0.127
@@ -604,6 +673,8 @@ class _Mixer(object):
         kernel_standardizer=None,
         block_size=None,
         xp=np,
+        *,
+        dtype,
     ):
         from pysnptools.kernelstandardizer import Identity as KS_Identity
 
@@ -638,15 +709,19 @@ class _Mixer(object):
             mixer.do_g = True
             #!!!there is no need for block_size here because we want G0 in full. But if starting with SNPs and not low-rank then batches are needed and the two standardizers must be remembered for use later
 
+            # Build the kernel or low-rank factor in the run dtype on both backends.
+            # (The two-kernel fallback resolves the run dtype to float64.)
             if sid_count_0 > 0:
                 (
                     K0,
                     mixer.snp_trained0,
                     mixer.kernel_trained0,
                 ) = K0._read_with_standardizing(
+                    return_trained=True,
                     to_kerneldata=not mixer.do_g,
                     kernel_standardizer=kernel_standardizer,
-                    return_trained=True,
+                    dtype=dtype,
+                    xp=xp,
                 )
             if sid_count_1 > 0:
                 (
@@ -654,9 +729,11 @@ class _Mixer(object):
                     mixer.snp_trained1,
                     mixer.kernel_trained1,
                 ) = K1._read_with_standardizing(
+                    return_trained=True,
                     to_kerneldata=not mixer.do_g,
                     kernel_standardizer=kernel_standardizer,
-                    return_trained=True,
+                    dtype=dtype,
+                    xp=xp,
                 )
 
             if sid_count_1 == 0:
@@ -667,7 +744,9 @@ class _Mixer(object):
                 K = K1
             else:
                 if mixer.do_g:
-                    G = xp.empty((K0.iid_count, K0.sid_count + K1.sid_count))
+                    G = xp.empty(
+                        (K0.iid_count, K0.sid_count + K1.sid_count), dtype=dtype
+                    )
                     if mixer.mixing is None:
                         assert (
                             xp is np
@@ -706,7 +785,11 @@ class _Mixer(object):
                     mixer.snp_trained0,
                     mixer.kernel_trained0,
                 ) = K0._read_with_standardizing(
-                    to_kerneldata=True, return_trained=True
+                    return_trained=True,
+                    to_kerneldata=True,
+                    kernel_standardizer=DiagKtoN(),
+                    dtype=dtype,
+                    xp=xp,
                 )  #!!!pass in a new argument, the kernel_standardizer(???)
 
             if sid_count_1 > 0:
@@ -714,7 +797,13 @@ class _Mixer(object):
                     K1,
                     mixer.snp_trained1,
                     mixer.kernel_trained1,
-                ) = K1._read_with_standardizing(to_kerneldata=True, return_trained=True)
+                ) = K1._read_with_standardizing(
+                    return_trained=True,
+                    to_kerneldata=True,
+                    kernel_standardizer=DiagKtoN(),
+                    dtype=dtype,
+                    xp=xp,
+                )
 
             if sid_count_1 == 0:
                 mixer.mixing = mixer.mixing or 0
@@ -723,7 +812,7 @@ class _Mixer(object):
                 mixer.mixing = mixer.mixing or 1
                 K = K1
             else:
-                K = xp.empty(K0.val.shape)
+                K = xp.empty(K0.val.shape, dtype=dtype)
                 if mixer.mixing is None:
                     assert (
                         xp is np
@@ -732,9 +821,18 @@ class _Mixer(object):
                         K, covar, K0.val, K1.val, h2, y, xp
                     )
                 _mix_from_Ks(K, K0.val, K1.val, mixer.mixing)
+                # Sum in float64; float32 rounds each diagonal entry by up to eps/2,
+                # so its tolerance grows with N. (For float64 the tolerance stays 1e-7.)
+                if K.dtype == np.float64:
+                    diag_tol = 1e-7
+                elif K.dtype == np.float32:
+                    diag_tol = max(1e-7, 4 * K.shape[0] * np.finfo(np.float32).eps)
+                else:
+                    raise TypeError(f"Expect K to be float32 or float64, not {K.dtype}")
                 assert (
                     K.shape[0] == K.shape[1]
-                    and abs(xp.diag(K).sum() - K.shape[0]) < 1e-7
+                    and abs(float(xp.diag(K).sum(dtype=np.float64)) - K.shape[0])
+                    < diag_tol
                 ), "Expect mixed K to be standardized"
                 K = KernelData(val=K, iid=K0.iid, xp=xp)
 
@@ -888,8 +986,9 @@ def _internal_single(
     pvalue_threshold,
     random_threshold,
     random_seed,
-    xp,
+    dtype,
 ):
+    xp = pstutil.array_module()
     assert K0 is not None, "real assert"
     assert K1 is not None, "real assert"
     assert block_size is not None, "real assert"
@@ -901,14 +1000,15 @@ def _internal_single(
         h2 is None or log_delta is None
     ), "if h2 is specified, log_delta may not be specified"
     if log_delta is not None:
-        h2 = 1.0 / (xp.exp(log_delta) + 1)
+        # h2 is a control parameter, so it stays on the host (numpy) even when xp is cupy.
+        h2 = 1.0 / (np.exp(log_delta) + 1)
 
     if h2 is not None and not isinstance(h2, np.ndarray):
         h2 = np.repeat(h2, pheno.shape[1])
 
-    covar_val = xp.asarray(covar.read(view_ok=True, order="A").val)
+    covar_val = _read_user_values(covar, xp, dtype, "covar")
     covar_val = xp.c_[
-        covar_val, xp.ones((test_snps.iid_count, 1))
+        covar_val, xp.ones((test_snps.iid_count, 1), dtype=dtype)
     ]  # view_ok because np.c_ will allocation new memory
 
     if interact_with_snp is not None:
@@ -934,6 +1034,7 @@ def _internal_single(
         K1,
         cache_file,
         runner,
+        dtype,
     )
     assert lmm.Y.shape == pheno.shape, "expect pheno and lmm.Y to have the same shape"
 
@@ -951,12 +1052,71 @@ def _internal_single(
         random_threshold,
         random_seed,
         show_snp_fract_var_exp,
+        dtype,
+        cpu_only=not isinstance(K1, KernelIdentity) or cpu64_required(),
     )
 
     return frame
 
 
-cache_version = 3
+def _cpu_user_data(reader):
+    # Phenotypes/covariates need their raw values for missingness and safe-range
+    # checks. Transfer existing GPU values before widening, not via a float64
+    # GPU read. SNP matrices keep their independent GPU read path.
+    if isinstance(reader, SnpData):
+        values = pstutil.asnumpy(reader.val).astype(np.float64, copy=False)
+        return SnpData(iid=reader.iid, sid=reader.sid, pos=reader.pos,
+                       val=values, xp=np, name=str(reader))
+    return reader.read(dtype=np.float64, xp=np)
+
+
+def _read_user_values(reader, xp, dtype, name):
+    # Preserve raw precision on the CPU until range validation. Reading directly
+    # as float32 could hide overflow/underflow before _as_dtype can reject it.
+    if isinstance(reader, SnpData):
+        values = pstutil.asnumpy(reader.val)
+    else:
+        values = reader.read(dtype=np.float64, xp=np, view_ok=True, order="A").val
+    return _as_dtype(xp, values, dtype, name)
+
+
+def _as_dtype(xp, val, dtype, name):
+    dtype = np.dtype(dtype)
+    if dtype == np.float32:
+        # Reject unsafe length-N sums and nonzero subnormals before narrowing.
+        magnitude = np.abs(pstutil.asnumpy(val))
+        finfo = np.finfo(np.float32)
+        out_of_range = (
+            magnitude > finfo.max / max(1, magnitude.shape[0])
+        ) | (
+            (magnitude > 0) & (magnitude < finfo.tiny)
+        )
+        if out_of_range.any():
+            raise ValueError(
+                f"{name} has values (for example, {magnitude[out_of_range][0]:g}) outside the range "
+                "dtype 'float32' handles safely; rescale them or use dtype 'float64'"
+            )
+    elif dtype != np.float64:
+        raise TypeError(f"dtype must be float32 or float64, not {dtype}")
+    # Cast on the source device before transfer. CPU float64 input must not
+    # allocate a float64 GPU intermediate when the workflow requests float32.
+    converted = pstutil.get_array_module(val).asarray(val, dtype=dtype)
+    return _worker_array(converted, xp)
+
+
+cache_version = 4
+
+
+def _check_cache_version(data, dtype, cache_file):
+    version = data["version"]
+    if version == 3:
+        if dtype == np.float32:
+            raise ValueError(
+                f"cache_file '{cache_file}' predates the float32 residual fix; "
+                "use a new cache path to recompute it"
+            )
+        return
+    assert version == cache_version, f"Expect cache version {cache_version}"
 
 
 def save_cache(lmm_0, h2_0, mixing_0, cache_file, cache_file_extra, xp):
@@ -978,15 +1138,16 @@ def save_cache(lmm_0, h2_0, mixing_0, cache_file, cache_file_extra, xp):
         os.unlink(cache_file_extra)
 
 
-def load_cache(covar_val, y_0, cache_file, xp):
+def load_cache(covar_val, y_0, cache_file, xp, dtype):
     lmm_0 = lmm_cov(X=covar_val, Y=y_0, G=None, K=None, xp=xp)
-    with xp.load(cache_file) as data:  #!! similar code in epistasis
-        version = data["version"]
-        assert version == cache_version, f"Expect cache version {cache_version}"
-        lmm_0.S = data["S"]
-        lmm_0.U = data["U"]
-        lmm_0.UY = data["UY"]
-        lmm_0.UUY = None if data["UUY"].dtype != "float64" else data["UUY"]
+    # np.load keeps everything on the host; model arrays then move to xp, while the
+    # h2 and mixing control parameters stay numpy, as when they are computed.
+    with np.load(cache_file) as data:  #!! similar code in epistasis
+        _check_cache_version(data, dtype, cache_file)
+        lmm_0.S = _cached_array(data, "S", dtype, cache_file, xp)
+        lmm_0.U = _cached_array(data, "U", dtype, cache_file, xp)
+        lmm_0.UY = _cached_array(data, "UY", dtype, cache_file, xp)
+        lmm_0.UUY = _cached_array(data, "UUY", dtype, cache_file, xp)
         h2_0 = data["h2_0"]
         mixing_0 = data["mixing_0"]
 
@@ -1001,6 +1162,22 @@ def load_cache(covar_val, y_0, cache_file, xp):
     ), "Expect lmm_0.UUY to have dimension 1"
 
     return lmm_0, h2_0, mixing_0
+
+
+def _cached_array(data, key, dtype, cache_file, xp):
+    # Every model array in a cache must match the run's dtype, not just one of them.
+    # save_cache and save_cache_extra store a bool [False] placeholder when UUY is None.
+    value = data[key]
+    if key == "UUY" and value.dtype == bool:
+        return None
+    if value.dtype != dtype:
+        raise ValueError(
+            f"cache_file '{cache_file}' has {key} with dtype {value.dtype}, but this run uses {dtype}"
+        )
+    if xp is not np:
+        from fastlmm.util._gpu_warnings import warn_gpu_float64
+        warn_gpu_float64(value.dtype, xp)
+    return xp.asarray(value)
 
 
 def save_cache_extra(lmm_multi, multi_h2, multi_mixing, cache_file_extra, xp):
@@ -1018,12 +1195,12 @@ def save_cache_extra(lmm_multi, multi_h2, multi_mixing, cache_file_extra, xp):
     )
 
 
-def load_cache_extra(lmm_multi, multi_y, cache_file_extra, xp):
-    with xp.load(cache_file_extra) as data:  #!! similar code in epistasis
-        version = data["version"]
-        assert version == cache_version, f"Expect cache version {cache_version}"
-        lmm_multi.UY = data["UY"]
-        lmm_multi.UUY = None if data["UUY"].dtype != "float64" else data["UUY"]
+def load_cache_extra(lmm_multi, multi_y, cache_file_extra, xp, dtype):
+    # See load_cache: model arrays move to xp; h2 and mixing stay numpy.
+    with np.load(cache_file_extra) as data:  #!! similar code in epistasis
+        _check_cache_version(data, dtype, cache_file_extra)
+        lmm_multi.UY = _cached_array(data, "UY", dtype, cache_file_extra, xp)
+        lmm_multi.UUY = _cached_array(data, "UUY", dtype, cache_file_extra, xp)
         h2_multi = data["h2"]
         mixing_multi = data["mixing"]
     lmm_multi.Y = multi_y
@@ -1050,6 +1227,7 @@ def _find_h2_s_u(
     K1,
     cache_file,
     runner,
+    dtype,
 ):
     assert multi_pheno.sid_count >= 1, "Expect at least one phenotype"
     assert (
@@ -1057,14 +1235,21 @@ def _find_h2_s_u(
     ), "When a 2nd kernel is given, only one phenotype is allowed."
 
     # view_ok because this code already did a fresh read to look for any missing values
-    multi_y = xp.asarray(multi_pheno.read(view_ok=True, order="A").val)
+    multi_y = _read_user_values(multi_pheno, xp, dtype, "pheno")
 
     y_0 = multi_y[:, 0:1]
     cache_file_extra = f"{cache_file}.extra.npz" if cache_file is not None else None
 
     logging.info("Finding SU and then h2 for first phenotype")
     if cache_file is not None and os.path.exists(cache_file):
-        lmm_0, h2_0, mixing_0 = load_cache(covar_val, y_0, cache_file, xp)
+        lmm_0, h2_0, mixing_0 = load_cache(covar_val, y_0, cache_file, xp, dtype)
+        _check_cached_mixing(mixing, mixing_0, cache_file)
+        # A given h2 wins: the cached S, U, and UY do not depend on h2. Without a given h2,
+        # use the cached fit, or fit now if the cache was made with a given h2 (stored as NaN).
+        if h2 is not None:
+            h2_0 = h2[0:1]
+        elif np.isnan(h2_0).any():
+            h2_0 = _fit_h2(lmm_0)
     else:
         lmm_0, h2_0, mixing_0 = _find_h2_s_u_for_one_pheno(
             K0,
@@ -1074,39 +1259,119 @@ def _find_h2_s_u(
             None,
             y_0,
             mixing,
-            h2,
+            None if h2 is None else h2[0:1],
             force_full_rank,
             force_low_rank,
             None,
             None,
             None,
             xp,
-        )
+            dtype,
+    )
 
         if cache_file is not None:
-            save_cache(lmm_0, h2_0, mixing_0, cache_file, cache_file_extra, xp)
+            # Store NaN for a given h2, so the cache never presents it as a fitted h2.
+            h2_to_cache = (
+                h2_0
+                if h2 is None
+                else np.full(h2_0.shape, np.nan, dtype=np.float64)
+            )
+            save_cache(lmm_0, h2_to_cache, mixing_0, cache_file, cache_file_extra, xp)
 
     if multi_pheno.sid_count == 1:
         return lmm_0, h2_0, mixing_0
-    elif cache_file_extra is not None and os.path.exists(cache_file_extra):
-        return load_cache_extra(lmm_0, multi_y, cache_file_extra, xp)
-    else:
-        lmm_multi, multi_h2, multi_mixing = compute_extra(
-            lmm_0,
-            h2,
-            h2_0,
-            mixing_0,
-            multi_y,
-            multi_pheno,
-            cache_file_extra,
-            force_full_rank,
-            force_low_rank,
-            runner,
-            xp,
+    if cache_file_extra is not None and os.path.exists(cache_file_extra):
+        # Reuse the extra cache unless it was made with a given h2 (stored as NaN) and this
+        # run must fit h2; then fall through and fit h2 for every phenotype.
+        with np.load(cache_file_extra) as data:
+            cached_h2_is_fit = not np.isnan(data["h2"]).any()
+        if h2 is not None or cached_h2_is_fit:
+            lmm_multi, h2_multi, mixing_multi = load_cache_extra(
+                lmm_0, multi_y, cache_file_extra, xp, dtype
+            )
+            _check_cached_mixing(mixing, mixing_multi, cache_file_extra)
+            return lmm_multi, (h2_multi if h2 is None else h2), mixing_multi
+
+    lmm_multi, multi_h2, multi_mixing = compute_extra(
+        lmm_0,
+        h2,
+        h2_0,
+        mixing_0,
+        multi_y,
+        multi_pheno,
+        cache_file_extra,
+        force_full_rank,
+        force_low_rank,
+        runner,
+        xp,
+        dtype,
+    )
+    if cache_file_extra is not None:
+        h2_to_cache = (
+            multi_h2
+            if h2 is None
+            else np.full(multi_h2.shape, np.nan, dtype=np.float64)
         )
-        if cache_file_extra is not None:
-            save_cache_extra(lmm_multi, multi_h2, multi_mixing, cache_file_extra, xp)
-        return lmm_multi, multi_h2, multi_mixing
+        save_cache_extra(lmm_multi, h2_to_cache, multi_mixing, cache_file_extra, xp)
+    return lmm_multi, multi_h2, multi_mixing
+
+
+def _check_cached_mixing(mixing, cached_mixing, cache_file):
+    # The cached S and U depend on the mixing of the two kernels, so a different given
+    # mixing cannot reuse them.
+    if mixing is not None and not np.all(np.asarray(cached_mixing) == mixing):
+        raise ValueError(
+            f"cache_file '{cache_file}' was created with mixing {cached_mixing}, but this run gives mixing {mixing}"
+        )
+
+
+def _fit_h2(lmm):
+    logging.info("Starting findH2")
+    result = lmm.findH2()
+    if not isinstance(result, list):
+        result = [result]
+    return np.array([item["h2"] for item in result])
+
+
+def _check_worker_dtype(dtype):
+    # CPU/GPU task placement may vary, but every task must use the workflow's
+    # selected precision. Do not let a worker silently choose different defaults.
+    configured = os.environ.get("ARRAY_DTYPE")
+    if configured is not None and array_dtype() != np.dtype(dtype):
+        raise ValueError(
+            f"worker ARRAY_DTYPE={configured!r} disagrees with workflow dtype {np.dtype(dtype).name!r}"
+        )
+
+
+def _worker_array(value, xp, *, warn_float64=True):
+    """Transfer arrays at a process boundary, preserving dtype and None."""
+    if value is None:
+        return None
+    if xp is np and hasattr(value, "get"):
+        value = value.get()
+    if xp is not np and not isinstance(value, xp.ndarray) and warn_float64:
+        from fastlmm.util._gpu_warnings import warn_gpu_float64
+        warn_gpu_float64(value.dtype, xp)
+    return xp.asarray(value)
+
+
+def _worker_lmm(lmm, xp, *, independent=False):
+    """Recreate a decomposed model on the worker's backend without decomposing again."""
+    if lmm._xp is xp:
+        if independent:
+            # A threaded runner shares the payload. Keep mutable regression
+            # state local to each task while sharing the decomposition arrays.
+            lmm = copy(lmm)
+            lmm.linreg = copy(lmm.linreg)
+        return lmm
+    assert lmm.S is not None and lmm.U is not None
+    result = lmm_cov(
+        X=_worker_array(lmm.X, xp), Y=_worker_array(lmm.Y, xp),
+        S=_worker_array(lmm.S, xp), U=_worker_array(lmm.U, xp),
+        regressX=lmm.regressX, forcefullrank=lmm.forcefullrank, xp=xp)
+    for name in ("UY", "UUY", "UX", "UUX"):
+        setattr(result, name, _worker_array(getattr(lmm, name), xp))
+    return result
 
 
 def compute_extra(
@@ -1121,6 +1386,7 @@ def compute_extra(
     force_low_rank,
     runner,
     xp,
+    dtype,
 ):
     uy_list = [lmm_0.UY[:, 0]]
     if lmm_0.UUY is not None:
@@ -1128,40 +1394,55 @@ def compute_extra(
     h2_list = [h2_0]
     mixing_list = [mixing_0]
 
+    has_runner = runner is not None
+    model_payload = _worker_lmm(lmm_0, np) if has_runner else lmm_0
+    phenotype_payload = _worker_array(multi_y, np) if has_runner else multi_y
+
+    phenotype_count = multi_pheno.sid_count
+
     def mapper(pheno_index):
-        logging.info(f"working on pheno_index {pheno_index} of {multi_pheno.sid_count}")
-        return _find_h2_s_u_for_one_pheno(
+        _check_worker_dtype(dtype)
+        logging.info(f"working on pheno_index {pheno_index} of {phenotype_count}")
+        worker_xp = pstutil.array_module()
+        model = _worker_lmm(model_payload, worker_xp, independent=has_runner)
+        result = _find_h2_s_u_for_one_pheno(
             K0=None,
             K1=None,
-            covar_val=lmm_0.X,
-            regressX=lmm_0.regressX,
-            linreg=lmm_0.linreg,
-            y=multi_y[:, pheno_index : pheno_index + 1],
+            covar_val=model.X,
+            regressX=model.regressX,
+            linreg=model.linreg,
+            y=_worker_array(phenotype_payload[:, pheno_index : pheno_index + 1], worker_xp),
             mixing=mixing_0,
-            h2=h2,
+            h2=None if h2 is None else h2[pheno_index : pheno_index + 1],
             force_full_rank=force_full_rank,
             force_low_rank=force_low_rank,
-            K=lmm_0.K,
-            S=lmm_0.S,
-            U=lmm_0.U,
-            xp=xp,
+            K=model.K,
+            S=model.S,
+            U=model.U,
+            xp=worker_xp,
+            dtype=dtype,
         )
+
+        model, fitted_h2, fitted_mixing = result
+        return (_worker_lmm(model, np) if has_runner else model), fitted_h2, fitted_mixing
 
     result_list = map_reduce(
         range(1, multi_pheno.col_count), mapper=mapper, runner=runner
     )
     # could do this with runner
     for lmm_p, h2_p, mixing_p in result_list:
-        uy_list.append(lmm_p.UY[:, 0])
+        uy_list.append(_worker_array(lmm_p.UY[:, 0], xp))
         if lmm_p.UUY is not None:
-            uuy_list.append(lmm_p.UUY[:, 0])
+            uuy_list.append(_worker_array(lmm_p.UUY[:, 0], xp))
         h2_list.append(h2_p)
         mixing_list.append(mixing_p)
 
     lmm_0.Y = multi_y
-    lmm_0.UY = np.r_[uy_list].T
+    # The rotated phenotypes are model arrays, so stack them with xp (they may be on a GPU).
+    # stack(...).T gives the same layout as the former np.r_[...].T.
+    lmm_0.UY = xp.stack(uy_list).T
     if lmm_0.UUY is not None:
-        lmm_0.UUY = np.r_[uuy_list].T
+        lmm_0.UUY = xp.stack(uuy_list).T
         assert (
             lmm_0.UUY.shape == multi_pheno.shape
         ), "expect pheno and lmm.UUY to have the same shape"
@@ -1186,7 +1467,9 @@ def _find_h2_s_u_for_one_pheno(
     S,
     U,
     xp,
+    dtype,
 ):
+    assert xp is pstutil.array_module(), "model backend disagrees with worker ARRAY_MODULE"
     if S is None:
         K, h2, mixer = _Mixer.combine_the_best_way(
             K0,
@@ -1199,11 +1482,13 @@ def _find_h2_s_u_for_one_pheno(
             force_low_rank=force_low_rank,
             kernel_standardizer=DiagKtoN(),
             xp=xp,
+            dtype=dtype,
         )
         mixing = mixer.mixing
 
         if mixer.do_g:
-            G = xp.asarray(K.snpreader.val)
+            assert pstutil.get_array_module(K.snpreader.val) is xp
+            G = xp.asarray(K.snpreader.val, dtype=dtype)
             lmm = lmm_cov(
                 X=covar_val,
                 regressX=regressX,
@@ -1218,12 +1503,13 @@ def _find_h2_s_u_for_one_pheno(
             )
         else:
             # print(covar_val.sum(),y.sum(),K.val.sum(),covar_val[0],y[0],K.val[0,0])
+            assert pstutil.get_array_module(K.val) is xp
             lmm = lmm_cov(
                 X=covar_val,
                 regressX=regressX,
                 linreg=linreg,
                 Y=y,
-                K=K.val,
+                K=xp.asarray(K.val, dtype=dtype),
                 G=None,
                 inplace=True,
                 S=None,
@@ -1245,11 +1531,12 @@ def _find_h2_s_u_for_one_pheno(
         )
 
     if h2 is None:
-        logging.info("Starting findH2")
-        result = lmm.findH2()
-        if not isinstance(result, list):
-            result = [result]
-        h2 = np.array([item["h2"] for item in result])
+        h2 = _fit_h2(lmm)
+    else:
+        # findH2 would compute these lazily; with a given h2, compute them now, because
+        # callers (caching, multiple phenotypes) read lmm.S, lmm.U, and lmm.UY directly.
+        lmm.getSU()
+        lmm.getUY()
 
     logging.info("h2={0}".format(h2))
 
@@ -1270,22 +1557,43 @@ def _snp_tester(
     random_threshold,
     random_seed,
     show_snp_fract_var_exp,
+    dtype,
+    cpu_only=False,
 ):
     work_count = -(
         test_snps.sid_count // -block_size
     )  # Find the work count based on batch size (rounding up)
-    pvalue_count = test_snps.sid_count * pheno.sid_count
+    phenotype_sid = pheno.sid
+    phenotype_count = len(phenotype_sid)
+    pvalue_count = test_snps.sid_count * phenotype_count
 
     Sd, denom, h2 = lmm.get_Sd_etc(
         Sd=None, denom=None, h2=h2, logdelta=None, delta=None, scale=1, weightW=None
     )
 
+    # Serialize model arrays on the host so workers select their backend
+    # independently of the parent's cached LMM.
+    has_runner = runner is not None
+    model_payload = _worker_lmm(lmm, np) if has_runner else lmm
+    sd_payload = _worker_array(Sd, np) if has_runner else Sd
+    denom_payload = _worker_array(denom, np) if has_runner else denom
+    interact_payload = _worker_array(interact, np) if has_runner else interact
+
     # We define three closures, that is, functions define inside function so that the inner function has access to the local variables of the outer function.
     def debatch_closure(work_index):
         return test_snps.sid_count * work_index // work_count
 
+    @cpu64_if(cpu_only, api="single_snp")
     def mapper_closure(work_index):
+        _check_worker_dtype(dtype)
         xp = pstutil.array_module()
+        worker_lmm = _worker_lmm(model_payload, xp, independent=has_runner)
+        # These internal statistical arrays deliberately retain float64. They
+        # are not user storage whose precision should follow ARRAY_DTYPE.
+        worker_sd = _worker_array(sd_payload, xp, warn_float64=False)
+        worker_denom = _worker_array(denom_payload, xp, warn_float64=False)
+        worker_interact = _worker_array(interact_payload, xp)
+        assert worker_lmm._xp is xp
         if work_count > 1:
             logging.info(
                 f"single_snp: Working on snp block {work_index} of {work_count}"
@@ -1296,39 +1604,33 @@ def _snp_tester(
         end = debatch_closure(work_index + 1)
 
         raw_snps = test_snps[:, start:end]
-        snps_read = raw_snps.read()
-        if xp is np:
-            snps_read.standardize()
-            val = xp.asarray(snps_read.val)
-        else:
-            val = xp.asarray(snps_read.val)
-            statsx = xp.empty(
-                [val.shape[1], 2],
-                dtype=val.dtype,
-                order="F" if val.flags["F_CONTIGUOUS"] else "C",
-            )
-            Standardizer._standardize_unit_python(
-                val, apply_in_place=True, use_stats=False, stats=statsx
-            )
+        snps_read, trained = raw_snps._read_with_standardizing(
+            Unit(), dtype=dtype, return_trained=True)
+        val = snps_read.val
+        assert pstutil.get_array_module(val) is xp
+        # Unit stores infinity for constant SNPs; their raw variance is zero.
+        # Form the square in float64 to avoid extra float32 rounding/overflow.
+        deviation = xp.asarray(trained.stats[:, 1], dtype=np.float64)
+        g_var = xp.where(xp.isinf(deviation), 0.0, deviation * deviation)
 
-        if interact is not None:
-            variables_to_test = val * interact[:, xp.newaxis]
+        if worker_interact is not None:
+            variables_to_test = val * worker_interact[:, xp.newaxis]
         else:
             variables_to_test = val
 
-        res = lmm.nLLeval(
+        res = worker_lmm.nLLeval(
             h2=h2,
             dof=None,
             scale=1.0,
             penalty=0.0,
             snps=variables_to_test,
-            Sd=Sd,
-            denom=denom,
+            Sd=worker_sd,
+            denom=worker_denom,
         )
 
-        assert test_snps.iid_count == lmm.U.shape[0]
+        assert test_snps.iid_count == worker_lmm.U.shape[0]
         assert (
-            res["beta"].size == (end - start) * pheno.sid_count
+            res["beta"].size == (end - start) * phenotype_count
         ), "Expect multi_beta to be (end-start)x phenos"
 
         df = _multi_compute_stats(
@@ -1339,15 +1641,16 @@ def _snp_tester(
             end,
             raw_snps,
             snps_read,
-            pheno.sid,
+            phenotype_sid,
             mixing,
             h2,
-            lmm,
+            worker_lmm,
             pvalue_threshold=pvalue_threshold,
             random_threshold=random_threshold,
             random_seed=random_seed,
             pvalue_count=pvalue_count,
             xp=xp,
+            g_var=g_var,
         )
 
         logging.info("time={0}".format(time.time() - do_work_time))
@@ -1378,6 +1681,11 @@ def _snp_tester(
     return frame
 
 
+# TODO Replace these PySnpTools private details with a public PySnpTools method.
+# (may no longer apply): reading and standardization now live in PySnpTools;
+# FaST-LMM uses its existing private read-and-standardize extension point.
+
+
 def _multi_compute_stats(
     multi_beta,
     multi_variance_beta,
@@ -1395,6 +1703,7 @@ def _multi_compute_stats(
     random_seed,
     pvalue_count,
     xp,
+    g_var=None,
 ):
     assert len(multi_beta.reshape(-1)) == (end - start) * len(
         pheno_sid
@@ -1407,9 +1716,11 @@ def _multi_compute_stats(
         or multi_beta.shape == multi_fraction_variance_explained_beta_or_none.shape
     ), "expect beta, and fraction_variance_explained_beta to agree on shape"
 
-    g_var = np.nanvar(raw_snps.read().val, axis=0)
-    p_var = lmm.Y.var(axis=0)
-    effect_size = multi_beta**2 * g_var[..., None] / p_var[None, ...]
+    if g_var is None:
+        g_var = np.nanvar(raw_snps.read().val, axis=0)
+    # float64: squaring float32 phenotype values can overflow.
+    p_var = lmm.Y.var(axis=0, dtype=np.float64)
+    effect_size = pstutil.asnumpy(multi_beta**2 * g_var[..., None] / p_var[None, ...])
 
     chi2stats = pstutil.asnumpy(multi_beta * multi_beta / multi_variance_beta)
     p_values = stats.f.sf(chi2stats, 1, lmm.U.shape[0] - (lmm.linreg.D + 1))
@@ -1465,20 +1776,24 @@ def _multi_compute_stats(
 def _create_covar_chrom(covar, covar_by_chrom, chrom, count_A1=None):
     if covar_by_chrom is not None:
         covar_by_chrom_chrom = covar_by_chrom[chrom]
-        covar_by_chrom_chrom = _pheno_fixup(
+        covar_by_chrom_chrom = _cpu_user_data(_pheno_fixup(
             covar_by_chrom_chrom, iid_if_none=covar, count_A1=count_A1
-        )
+        ))
         covar_after, covar_by_chrom_chrom = pstutil.intersect_apply(
             [covar, covar_by_chrom_chrom]
         )
+        xp = pstutil.array_module()
+        dtype = array_dtype()
         ret = SnpData(
             iid=covar_after.iid,
             sid=np.r_[covar_after.sid, covar_by_chrom_chrom.sid],
-            val=np.c_[
-                covar_after.read(order="A", view_ok=True).val,
-                covar_by_chrom_chrom.read(order="A", view_ok=True).val,
+            # Numerical values follow the workflow backend; IDs stay on the CPU.
+            val=xp.c_[
+                _read_user_values(covar_after, xp, dtype, "covar"),
+                _read_user_values(covar_by_chrom_chrom, xp, dtype, "covar_by_chrom"),
             ],
-        )  # view_ok because np.c_ will allocate new memory.
+            xp=xp,
+        )  # view_ok because xp.c_ will allocate new memory.
         return ret
     else:
         return covar
@@ -1489,7 +1804,7 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
     import fastlmm.util.mingrid as mingrid
 
     assert h2 is None, "if mixing is None, expect h2 to also be None"
-    resmin = [None]
+    h2_by_fit = {}
 
     def f(
         mixing,
@@ -1506,18 +1821,19 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
         _mix_from_Gs(G, G0_standardized_val, G1_standardized_val, mixing)
         lmm = lmm_cov(X=covar, Y=y, G=G, K=None, inplace=True, xp=xp)
         result = lmm.findH2()
-        if (resmin[0] is None) or (result["nLL"] < resmin[0]["nLL"]):
-            resmin[0] = result
+        nll = np.asarray(result["nLL"]).item()
+        assert not np.isnan(nll), "nLL should be a number (not a NaN)"
+        # A reevaluation can give a different fit at the same mixing value.
+        h2_by_fit[mixing, nll] = result["h2"]
         logging.info(
             "mixing_from_Gs\t{0}\th2\t{1}\tnLL\t{2}".format(
                 mixing, result["h2"], result["nLL"]
             )
         )
         # logging.info("reporter:counter:single_snp,find_mixing_from_Gs_count,1")
-        assert not np.isnan(result["nLL"]), "nLL should be a number (not a NaN)"
-        return result["nLL"]
+        return nll
 
-    mixing, nLL = mingrid.minimize1D(
+    mixing, nll = mingrid.minimize1D(
         f=f, nGrid=10, minval=0.0, maxval=1.0, verbose=False
     )
 
@@ -1525,8 +1841,7 @@ def _find_mixing_from_Gs(G, covar, G0_standardized_val, G1_standardized_val, h2,
         assert mixing.ndim == 1 and mixing.shape[0] == 1
         mixing = mixing[0]
 
-    h2 = resmin[0]["h2"]
-    return mixing, h2
+    return mixing, h2_by_fit[mixing, nll]
 
 
 def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
@@ -1534,7 +1849,7 @@ def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
     import fastlmm.util.mingrid as mingrid
 
     assert h2 is None, "if mixing is None, expect h2 to also be None"
-    resmin = [None]
+    h2_by_fit = {}
 
     def f(mixing, K0_val=K0_val, K1_val=K1_val, covar=covar, y=y, **kwargs):
         if not isinstance(mixing, (int, int, float, complex)):
@@ -1544,26 +1859,26 @@ def _find_mixing_from_Ks(K, covar, K0_val, K1_val, h2, y, xp):
         _mix_from_Ks(K, K0_val, K1_val, mixing)
         lmm = lmm_cov(X=covar, Y=y, G=None, K=K, inplace=True, xp=xp)
         result = lmm.findH2()
-        if (resmin[0] is None) or (result["nLL"] < resmin[0]["nLL"]):
-            resmin[0] = result
+        nll = np.asarray(result["nLL"]).item()
+        assert not np.isnan(nll), "nLL should be a number (not a NaN)"
+        # A reevaluation can give a different fit at the same mixing value.
+        h2_by_fit[mixing, nll] = result["h2"]
         logging.debug(
             "mixing_from_Ks\t{0}\th2\t{1}\tnLL\t{2}".format(
                 mixing, result["h2"], result["nLL"]
             )
         )
         # logging.info("reporter:counter:single_snp,find_mixing_from_Ks_count,1")
-        assert not np.isnan(result["nLL"]), "nLL should be a number (not a NaN)"
-        return result["nLL"]
+        return nll
 
-    mixing, nLL = mingrid.minimize1D(
+    mixing, nll = mingrid.minimize1D(
         f=f, nGrid=10, minval=0.0, maxval=1.0, verbose=False
     )
 
     if not isinstance(mixing, (int, int, float, complex)):
         assert mixing.ndim == 1 and mixing.shape[0] == 1
         mixing = mixing[0]
-    h2 = resmin[0]["h2"]
-    return mixing, h2
+    return mixing, h2_by_fit[mixing, nll]
 
 
 #!!!later move these to _Mixing

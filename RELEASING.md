@@ -8,6 +8,14 @@ The maintainer chooses the version and explicitly approves publication. A
 release must be built from a clean commit on the repository's default branch,
 and its `vX.Y.Z` tag must point to that exact commit.
 
+Pre-releases (`aN`, `bN`, `rcN`) are the exception: the maintainer may tag them
+on the development branch, so the release can be tried before it is merged into
+`main`. The tag workflow builds, tests, and publishes the artifacts itself, so
+the maintainer may start CI on the tagged commit and approve publication once the
+tag workflow's tests pass, without waiting for the full CI matrix. A problem that
+CI finds later ships in the next pre-release; never move a published tag. Final
+releases still come from `main` after CI passes.
+
 The default branch is `main`. Existing local clones should rename their
 branch with `git branch -m master main`, fetch `origin`, and set the upstream
 with `git branch --set-upstream-to=origin/main main`.
@@ -111,16 +119,25 @@ repository or GitHub Actions.
    The core notebook's slow two-kernel LRT remains a release check even when
    it is too expensive for routine PR CI. Historical notebooks are preserved
    and reported as excluded, never as passing tests.
-10. Build the source distribution and wheel without local source overrides:
+10. Build the source distribution and wheel without local source overrides.
+    Build them separately: a plain `uv build` builds the wheel from the source
+    distribution, not from the checkout. Then check that a wheel built from the
+    source distribution is identical:
 
     ```console
-    uv build --no-sources
+    uv build --sdist --no-sources
+    uv build --wheel --no-sources
+    uv build --wheel --no-sources --out-dir sdist-dist dist/*.tar.gz
+    cmp dist/*.whl sdist-dist/*.whl
     ```
 
 11. Inspect both artifact manifests for required metadata, licenses, sample
     data, hashdown files, native executables, and package data. Confirm that
     development files, caches, notebooks, and generated output are absent unless
     intentionally distributed.
+    `python tests/check_artifact_contents.py dist/*.whl dist/*.tar.gz` (also run
+    by CI and the release workflow) fails on generated test output or any file
+    not tracked by Git; the build backend does not read `.gitignore`.
 12. Install and test the exact wheel and source distribution in clean
     environments on the oldest and newest supported Python versions, outside
     the source checkout and without the repository on `PYTHONPATH`.
@@ -149,6 +166,17 @@ qualify a release. Choose and publish prerequisite versions before updating
 FaST-LMM's dependency minimums and performing final Python 3.15 acceptance.
 
 ## Publish
+
+Immediately before any publish step, re-read the open-work records: FaST-LMM's
+`specs/todo.md` (shared by the FaST-LMM family of repositories), this
+repository's `specs/` folder, and its open GitHub issues and pull requests.
+Search them for FaST-LMM. Also search the code with `git grep -niE "todo0|cmk0"`
+for release-blocking markers (`TODO0`, `TODO00`, ...; `cmk0` in older code);
+plain `TODO` marks later work and needs only a skim. Give the maintainer a list
+of every open item, each marked as included in this release or deferred, with
+the reason. Do not publish until the maintainer has seen that list. Parallel
+work may have added items after preparation started, so an earlier check does
+not count.
 
 1. Merge the reviewed release change into the default branch and confirm that
    it is clean and up to date.

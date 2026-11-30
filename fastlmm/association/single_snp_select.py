@@ -1,3 +1,4 @@
+from fastlmm.util._backend import cpu64
 import warnings
 import numpy as np
 import logging
@@ -26,6 +27,7 @@ def _fixup(test_snps, G, pheno, covar, count_A1=None):
     return test_snps, G, pheno, covar
 
 
+@cpu64
 def single_snp_select(
     test_snps,
     pheno,
@@ -44,7 +46,7 @@ def single_snp_select(
     count_A1=None,
 ):
     """
-    DEPRECATED: Runs only on Intel, not AMD. We can't test this function because `compute_auto_pcs` uses the 'fastlmmC' executable which is not available in the test environment.
+    DEPRECATED.
 
     Function performing single SNP GWAS based on covariates (often PCs) and a similarity matrix constructed of the top *k* SNPs where
     SNPs are ordered via the PValue from :meth:`.single_snp_linreg` and *k* is determined via out-of-sample prediction. Will reorder and intersect IIDs as needed.
@@ -125,7 +127,7 @@ def single_snp_select(
     snp495_m0_.01m1_.04 0.0 5000
 
     """
-    warning_text = "This function is deprecated. Runs only on Intel, not AMD. We can't test this function because `compute_auto_pcs` uses the 'fastlmmC' executable which is not available in the test environment."
+    warning_text = "single_snp_select is deprecated."
     warnings.warn(warning_text, category=DeprecationWarning, stacklevel=2)
     print(warning_text, file=sys.stderr)
     with patch.dict("os.environ", {"ARRAY_MODULE": "numpy"}) as _:
@@ -145,6 +147,7 @@ def single_snp_select(
 
         k_list_in = [0] + [int(k) for k in k_list if 0 < k <= G.sid_count]
 
+        @cpu64
         def top_snps_for_each_fold_nested(kfold_item):
             fold_index, (train_idx, test_idx) = kfold_item
             _, G_in, pheno_in, covar_in = _fixup(
@@ -183,6 +186,7 @@ def single_snp_select(
         # =================================================
         # Start of definition of inner functions
         # =================================================
+        @cpu64
         def k_index_to_nLL_mapper(k):
             _, G_in, pheno_in, covar_in = _fixup(
                 test_snps, G, pheno, covar, count_A1=count_A1

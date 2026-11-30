@@ -1,3 +1,4 @@
+from fastlmm.util._backend import cpu64
 import numpy as np
 import logging
 import scipy.linalg as LA
@@ -326,6 +327,10 @@ def _kernel_fixup(
 
 class FastLMM(object):
     """
+    This predictor's fit and predict workflows explicitly use NumPy. The CuPy
+    and dtype options documented for :func:`fastlmm.association.single_snp`
+    do not apply to this class. See :doc:`/gpu` for GPU association examples.
+
     A predictor, somewhat in the style of scikit-learn, for learning and predicting with linear mixed models.
 
 **Constructor:**
@@ -398,6 +403,7 @@ class FastLMM(object):
         self.is_fitted = False
 
     #!!!update doc to explain h2raw w.r.t h2
+    @cpu64
     def fit(
         self,
         X=None,
@@ -490,12 +496,12 @@ class FastLMM(object):
                 self.force_low_rank,
             )
 
-            X = X.read()
+            X = X.read(xp=np)
             # If possible, unit standardize train and test together. If that is not possible, unit standardize only train and later apply
             # the same linear transformation to test. Unit standardization is necessary for FastLMM to work correctly.
             #!!!later is the calculation of the training data's stats done twice???
             X, covar_unit_trained = X.standardize(
-                self.covariate_standardizer, block_size=block_size, return_trained=True
+                self.covariate_standardizer, return_trained=True
             )  # This also fills missing with the mean
 
             # add a column of 1's to cov to increase DOF of model (and accuracy) by allowing a constant offset
@@ -507,7 +513,7 @@ class FastLMM(object):
             )
 
             y0 = (
-                y.read().val
+                y.read(xp=np).val
             )  #!!!later would view_ok=True,order='A' be ok because this code already did a fresh read to look for any missing values
 
             from fastlmm.association.single_snp import (
@@ -525,6 +531,7 @@ class FastLMM(object):
                 force_low_rank=self.force_low_rank,
                 kernel_standardizer=self.kernel_standardizer,
                 block_size=block_size,
+                dtype=np.float64,  # this predictor computes in float64
             )
 
             # do final prediction using lmm.py
@@ -591,6 +598,7 @@ class FastLMM(object):
                 return np.r_[snpreader.sid, [new_snp]]
             new_snp += "_"
 
+    @cpu64
     def score(
         self,
         X=None,
@@ -655,9 +663,9 @@ class FastLMM(object):
         )
         y = _pheno_fixup(y, iid_if_none=covar0.iid, count_A1=count_A1)
         mean, covar, y = intersect_apply([mean0, covar0, y])
-        mean = mean.read(order="A", view_ok=True).val
-        covar = covar.read(order="A", view_ok=True).val
-        y_actual = y.read().val
+        mean = mean.read(order="A", view_ok=True, xp=np).val
+        covar = covar.read(order="A", view_ok=True, xp=np).val
+        y_actual = y.read(xp=np).val
         if not return_per_iid:
             var = multivariate_normal(mean=mean.reshape(-1), cov=covar)
             nll = -np.log(var.pdf(y_actual.reshape(-1)))
@@ -686,6 +694,7 @@ class FastLMM(object):
             kernel.iid0_count >= kernel.iid1_count
         ), "Expect iid0 to be at least as long as iid1"
 
+    @cpu64
     def predict(
         self,
         X=None,
@@ -753,12 +762,12 @@ class FastLMM(object):
                 intersect_before_standardize=True,
                 is_test=True,
             )
-            X = X.read().standardize(self.covar_unit_trained)
+            X = X.read(xp=np).standardize(self.covar_unit_trained)
             # add a column of 1's to cov to increase DOF of model (and accuracy) by allowing a constant offset
             X = SnpData(
                 iid=X.iid,
                 sid=self._new_snp_name(X),
-                val=np.c_[X.read().val, np.ones((X.iid_count, 1))],
+                val=np.c_[X.read(xp=np).val, np.ones((X.iid_count, 1))],
             )
             assert np.array_equal(
                 X.sid, self.covar_sid

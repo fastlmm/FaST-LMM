@@ -1,7 +1,6 @@
 from fastlmm.pyplink.plink import *
 from pysnptools.util.pheno import *
 from fastlmm.pyplink.altset_list import *
-import subprocess
 import sys
 import os.path
 from pysnptools.util.mapreduce1.distributable import *
@@ -18,7 +17,6 @@ from itertools import *
 from fastlmm.pyplink.snpreader.Bed import *
 import logging
 import warnings
-from tempfile import TemporaryFile
 import fastlmm.util.preprocess as util
 import os
 from unittest.mock import patch
@@ -41,11 +39,11 @@ class FastLmmSet:  # implements IDistributable
         phenofile       : string of the filename containing phenotype
         alt_snpreader   : A snpreader for the SNPs for alternative kernel. If just a file name is given, the Bed reader (with standardization) is used.
         bedfilealt      : (deprecated) same as alt_snpreader
-        filenull        : string of the filename (with .bed or .ped suffix) containing SNPs for null kernel. Should be Bed format if autoselect is true.
+        filenull        : string of the filename (with .bed or .ped suffix) containing SNPs for null kernel.
         extractSim      : string of a filename containing a list of whitespace-delmited SNPs. Only these SNPs will be used when filenull is read.
                                By default all SNPs in filenull are used.
                                It is an error to specify extractSim and not filenull.
-                               Currently assumes that filenull is in bed format and that autoselect is not being used.
+                               Currently assumes that filenull is in bed format.
         altset_list     : list of the altsets
                                By default this is a file that will be read by SnpAndSetNameCollection
                                but a file of nuc ranges can be given again via 'NucRangeSet(filename)'
@@ -58,7 +56,15 @@ class FastLmmSet:  # implements IDistributable
         idist=1         : the index of the position index to use with mindist
                             1 : genomic distance
                             2 : base-pair distance
-        autoselect = True   : Should autoselect to used?
+        autoselect      : Required (True or False) when filenull is given; ignored otherwise.
+                              False uses all SNPs in filenull. True ran the legacy FaST-LMM C++
+                              autoselect, which kept the filenull SNPs that best predict the
+                              phenotype (FaST-LMM-Select). It was removed in FaST-LMM 1.1 because
+                              it gives poor control of type I error (doi:10.1038/srep06874), and
+                              True now raises ValueError. Choose SNPs without the phenotype, for
+                              example by linkage-disequilibrium-based pruning, and pass them as
+                              filenull. Before 1.1, autoselect defaulted to True, so it no longer
+                              has a default.
         test="lrt"      :['sc_davies', 'sc_mom', 'sc_liuskat','sc_daviesskat','sc_all','lrt','lrt_up']
         nperm = 10       : number of pemutations per test
         npermabs = None : absolutely number of permutations
@@ -76,7 +82,7 @@ class FastLmmSet:  # implements IDistributable
         self.mpheno = 1
         self.mindist = 2.0
         self.idist = 1
-        self.autoselect = True
+        self.autoselect = None  # no default: see _check_autoselect
         self.extractSim = None
         self.nperm = 10  # used to permute the data in order to get empirical distrib of null for param fitting of null; these are global
         self.npermabs = None  # used instead of nperm to compute an at least this many permutations (I say at least because it is # of perms per test)
@@ -119,6 +125,7 @@ class FastLmmSet:  # implements IDistributable
 
         self.__dict__.update(entries)
         self._check_entries(entries)
+        self._check_autoselect()
         self._ran_once = False
         self.addpostifx_to_outfile()
 
@@ -1062,107 +1069,62 @@ class FastLmmSet:  # implements IDistributable
 
     #     return result
 
+    def _check_autoselect(self):
+        # autoselect only ever affected the null SNPs read from filenull, so without
+        # filenull any value is accepted, as before FaST-LMM 1.1.
+        if getattr(self, "filenull", None) is None:
+            return
+        # Use getattr because a job pickled by an older FaST-LMM is restored without
+        # running __init__; run_once checks those jobs before using their state.
+        autoselect = getattr(self, "autoselect", None)
+        if autoselect is None:
+            raise ValueError(
+                "FastLmmSet requires an explicit autoselect when filenull is given. "
+                "Before FaST-LMM 1.1, autoselect defaulted to True, which kept only the "
+                "filenull SNPs that best predict the phenotype (FaST-LMM-Select). That "
+                "selection was removed in FaST-LMM 1.1 because it gives poor control of "
+                "type I error (Widmer et al. 2014, doi:10.1038/srep06874). Pass "
+                "autoselect=False to use all SNPs in filenull, or choose SNPs without "
+                "using the phenotype, for example by linkage-disequilibrium-based pruning, "
+                "and pass them as filenull."
+            )
+        if autoselect:
+            raise ValueError(
+                "FastLmmSet autoselect was removed in FaST-LMM 1.1. It kept only the "
+                "filenull SNPs that best predict the phenotype (FaST-LMM-Select), which "
+                "gives poor control of type I error (Widmer et al. 2014, "
+                "doi:10.1038/srep06874). Choose SNPs without using the phenotype, for "
+                "example by linkage-disequilibrium-based pruning, and pass them as "
+                "filenull with autoselect=False."
+            )
+
     def setSNPs0(self):
         logging.info("Reading SNPs0")
+        self._check_autoselect()
         root, ext = os.path.splitext(self.filenull)
-        if self.autoselect:
-            # raise Exception("this autoselect option has been removed. please use the stand-alone FastLmm-SELECT in this same download")
-            assert (
-                not self.forcefullrank
-            ), "cannot currently force full rank with autoselect=True"
-            if self.extractSim is not None:
-                raise Exception("extractSim not supported with autoselect")
-            # call C++ version of FaST-LMM select to determine background Covariance matrix of the LMM
-            osname = sys.platform
-            dir = os.path.split(__file__)[
-                0
-            ]  # __file__ is the pathname of the file from which the module
-            os.environ["FastLmmUseAnyMklLib"] = "1"
-            if (
-                osname.find("win") >= 0
-            ):  #         was loaded, if it was loaded from a file
-                fastlmmpath = os.path.join(dir, "Fastlmm_autoselect", "fastlmmc.exe")
-            elif osname.find("linux") >= 0:
-                fastlmmpath = os.path.join(dir, "Fastlmm_autoselect", "fastlmmc")
-                import stat
-
-                st = os.stat(fastlmmpath)
-                os.chmod(fastlmmpath, st.st_mode | stat.S_IEXEC)
-            else:
-                logging.info("\n\n unsupported operating system!")
-            if not os.path.isfile(fastlmmpath):
-                raise Exception("Expect file {0}".format(fastlmmpath))
-            logging.info("fastlmmC path=" + fastlmmpath)
-
-            if not os.path.exists("select"):
-                subprocess.call("mkdir select", shell=True)
-
-            with TemporaryFile() as stdin_temp:  # An empty to file from which to read stdin (This allows this to run even when there is no normal stdin defined)
-                with TemporaryFile() as stdout_temp:
-                    if self.covarfile is None:
-                        subprocess.call(
-                            fastlmmpath
-                            + " -autoselect select/auto -bfilesim "
-                            + root
-                            + " -pheno "
-                            + self.phenofile
-                            + " -pedOutFile "
-                            + "select/null",
-                            shell=True,
-                            stdout=stdout_temp,
-                            stderr=subprocess.STDOUT,
-                            stdin=stdin_temp,
-                        )
-                    else:
-                        subprocess.call(
-                            fastlmmpath
-                            + " -autoselect select/auto -bfilesim "
-                            + root
-                            + " -pheno "
-                            + self.phenofile
-                            + " -covar "
-                            + self.covarfile
-                            + " -pedOutFile "
-                            + "select/null",
-                            shell=True,
-                            stdout=stdout_temp,
-                            stderr=subprocess.STDOUT,
-                            stdin=stdin_temp,
-                        )
-                    stdout_temp.seek(0)
-                    stdout_string = stdout_temp.read()
-            logging.info(stdout_string)
-
+        if ext.lower() == ".bed":
+            snp_set = CreateSnpSetReaderForFileNull(self.extractSim)
+            bed = Bed(root)
+            snp_set_bed = snp_set.addbed(bed)
+            num_snps = len(snp_set_bed)
             self.__SNPs0 = {
-                "data": readPED("select/null"),
-                "filename": "select/null",
+                "snp_set": snp_set_bed,
+                "reader": snp_set_bed.bed,
+                "filename": root,
+                # "data":readBED(root, snp_set=snp_set)
             }
+            self.__SNPs0["original_iids"] = self.__SNPs0["reader"].original_iids
+            self.__SNPs0["num_snps"] = num_snps
+            # import fastlmm.util.preprocess as util
+            # self.__SNPs0['data']['snps'] = util.standardize(self.__SNPs0['data']['snps'])
+        else:
+            if self.extractSim is not None:
+                raise Exception(
+                    "extractSim not supported with filenull in ped format, please use bed format"
+                )
+            self.__SNPs0 = {"data": readPED(root), "filename": root}
             self.__SNPs0["original_iids"] = self.__SNPs0["data"]["iid"]
             self.__SNPs0["num_snps"] = self.__SNPs0["data"]["snps"].shape[1]
-        else:
-            if ext.lower() == ".bed":
-                snp_set = CreateSnpSetReaderForFileNull(self.extractSim)
-                bed = Bed(root)
-                snp_set_bed = snp_set.addbed(bed)
-                num_snps = len(snp_set_bed)
-                self.__SNPs0 = {
-                    "snp_set": snp_set_bed,
-                    "reader": snp_set_bed.bed,
-                    "filename": root,
-                    # "data":readBED(root, snp_set=snp_set)
-                }
-                self.__SNPs0["original_iids"] = self.__SNPs0["reader"].original_iids
-                self.__SNPs0["num_snps"] = num_snps
-                # import fastlmm.util.preprocess as util
-                # self.__SNPs0['data']['snps'] = util.standardize(self.__SNPs0['data']['snps'])
-            else:
-                if self.extractSim is not None:
-                    raise Exception(
-                        "extractSim not supported with filenull in ped format, please use bed format"
-                    )
-                self.__SNPs0 = {"data": readPED(root), "filename": root}
-                self.__SNPs0["original_iids"] = self.__SNPs0["data"]["iid"]
-                self.__SNPs0["num_snps"] = self.__SNPs0["data"]["snps"].shape[1]
 
     def varcomp_test_setup(self, y, SNPs0=None, i_exclude=None):
         # in case we exclude all SNPs (needed for score, not for lrt, not sure about lrt_up)
@@ -1215,6 +1177,7 @@ class FastLmmSet:  # implements IDistributable
         Loading datasets (but not SNPs for alternative), etc. that we want to do only once no mater how many times we call 'run_test' and then perhaps 'reduce'.
         """
 
+        self._check_autoselect()
         if self.calseed is not None:
             self._seed = utilx.combineseeds(self.calseed, self.mainseed)
             # self._seed = self.calseed ^ self.mainseed

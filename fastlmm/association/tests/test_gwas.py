@@ -7,10 +7,13 @@ from fastlmm.pyplink.snpreader.Bed import Bed
 from fastlmm.association.LeaveOneChromosomeOut import LeaveOneChromosomeOut
 from fastlmm.association.PrecomputeLocoPcs import load_intersect
 from fastlmm.association.LocoGwas import FastGwas
-from fastlmm.util import run_fastlmmc
+# The legacy FaST-LMM C++ program (fastlmmc) serves only as a numerical reference here;
+# it lives in the repository's external/fastlmmc folder and is not part of the package.
+from fastlmm.association.tests import _fastlmmc as run_fastlmmc
 from fastlmm.inference import LMM
 import unittest
 import os.path
+import sys
 
 import platform
 
@@ -18,6 +21,29 @@ currentFolder = os.path.dirname(os.path.realpath(__file__))
 
 
 class TestGwas(unittest.TestCase):
+    def test_fastlmmc_mkl_environment(self):
+        from unittest.mock import patch
+
+        # fastlmmc 2.08 needs no MKL workaround: nothing is added beyond
+        # FastLmmUseAnyMklLib, and explicit MKL settings pass through unchanged.
+        settings = (
+            ({}, {}),
+            ({"MKL_CBWR": "AUTO"}, {"MKL_CBWR": "AUTO"}),
+            ({"MKL_DEBUG_CPU_TYPE": "4"}, {"MKL_DEBUG_CPU_TYPE": "4"}),
+        )
+        for overrides, expected in settings:
+            with self.subTest(overrides=overrides), patch.dict(
+                os.environ, overrides, clear=True
+            ), patch.object(sys, "platform", "win32"), patch.object(
+                os.path, "isfile", return_value=True
+            ), patch.object(run_fastlmmc.subprocess, "check_output", return_value=b"") as run:
+                run_fastlmmc.run(fastlmm_path="fastlmmc-directory")
+                run.assert_called_once()
+                self.assertEqual(
+                    run.call_args.kwargs["env"], {**expected, "FastLmmUseAnyMklLib": "1"}
+                )
+                self.assertEqual(dict(os.environ), overrides)
+
     @classmethod
     def setUpClass(self):
         # self.snpreader_bed = Bed(currentFolder + "../feature_selection/examples/toydata.5chrom.bed")
@@ -49,9 +75,9 @@ class TestGwas(unittest.TestCase):
     #    make sure gwas yields same results as fastlmmC
     #    """
 
-    #    os.chdir(r"d:\data\carlk\cachebio\genetics\wtccc\data")
-    #    bed_fn = "filtered/wtcfb"
-    #    pheno_fn = r'pheno\cad.txt'
+    #    # Supply a local BED and phenotype for this comparison.
+    #    bed_fn = "path/to/input.bed"
+    #    pheno_fn = "path/to/input.pheno.txt"
 
     #    logging.info("Loading Bed")
     #    snp_reader = Bed(bed_fn)
@@ -100,7 +126,7 @@ class TestGwas(unittest.TestCase):
         out_file = os.path.normpath(
             os.path.join(
                 os.path.dirname(__file__),
-                "../Fastlmm_autoselect/bypass",
+                "../../../external/fastlmmc/bypass",
                 filename,
             )
         )
@@ -485,7 +511,7 @@ class GwasTest(object):
         self.REML = REML
 
         currentFolder = os.path.dirname(os.path.realpath(__file__))
-        self.fastlmm_path = os.path.join(currentFolder, "../Fastlmm_autoselect")
+        self.fastlmm_path = os.path.join(currentFolder, "../../../external/fastlmmc")
         self.out_file = "out.txt"
 
         self.sorted_p_values = None

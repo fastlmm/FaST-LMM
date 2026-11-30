@@ -21,7 +21,6 @@ def main():
     package = files("fastlmm")
     required_data = [
         package.joinpath("util", "fastlmm.hashdown.json"),
-        package.joinpath("association", "Fastlmm_autoselect", "fastlmmc"),
         package.joinpath(
             "feature_selection", "examples", "toydata.5chrom.bed"
         ),

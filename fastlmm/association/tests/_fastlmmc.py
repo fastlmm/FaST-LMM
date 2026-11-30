@@ -3,7 +3,20 @@ import os
 import sys
 import logging
 
-# methods to call FaSTLMM-C++ Code
+# Test-only helpers to run the legacy FaST-LMM C++ program (fastlmmc) as a numerical
+# reference. The executables are in the repository's external/fastlmmc folder, not
+# in the package.
+
+
+def _fastlmmc_environment():
+    # fastlmmc refuses an MKL build other than the one it expects unless this is
+    # set (still true in 2.08). Set it for the child only, not the caller's process.
+    # The bundled 2.08 binaries use oneMKL 2026.2.1, which runs on current Intel and
+    # AMD CPUs, so no MKL_CBWR workaround is needed (and MKL_CBWR=COMPATIBLE would
+    # slow it). Explicit MKL settings in the caller's environment pass through.
+    environment = os.environ.copy()
+    environment["FastLmmUseAnyMklLib"] = "1"
+    return environment
 
 
 def runLIN(bfile, pheno, outFilename, fastlmm_path=None, **kwargs):
@@ -103,6 +116,9 @@ def run(
     """
     interface for FastLMM software
 
+    Runs the bundled fastlmmc 2.08. MKL settings in the caller's environment,
+    such as MKL_CBWR, pass through to the child process unchanged.
+
     --------------------------------------------------------------------------
     Input:
     bfile       basename for PLINK's binary .bed,.fam and .bin files
@@ -127,7 +143,6 @@ def run(
     topKbyLinRegdirects AutoSelect to use only the top <int> SNPs, as determined by linear regression, while selecting SNPs
     for more information, we refer to the user-manual of fast-lmm
     """
-    os.environ["FastLmmUseAnyMklLib"] = "1"
     logging.info("Run FAST-LMM")
 
     osname = sys.platform
@@ -138,7 +153,10 @@ def run(
         import stat
 
         st = os.stat(fastlmmpath)
-        os.chmod(fastlmmpath, st.st_mode | stat.S_IEXEC)
+        # The binary is stored executable in git; change the mode only when
+        # needed, so a run doesn't modify a tracked or installed file.
+        if not st.st_mode & stat.S_IEXEC:
+            os.chmod(fastlmmpath, st.st_mode | stat.S_IEXEC)
     else:
         logging.info("\n\n unsupported operating system!")
     if not os.path.isfile(fastlmmpath):
@@ -226,7 +244,9 @@ def run(
 
     output = ""
     try:
-        output = subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+        output = subprocess.check_output(
+            cmd, shell=True, stderr=subprocess.STDOUT, env=_fastlmmc_environment()
+        )
     except Exception as e:
         print(e)
     print(output)

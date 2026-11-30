@@ -15,7 +15,7 @@ mindist = 2.0   #this is a comment
 
 idist=1
 
-autoselect = True
+autoselect = False   #True (FaST-LMM-Select, poor type I error control) was removed in FaST-LMM 1.1
 
 nperm = 2
 #-------------------------------------------------

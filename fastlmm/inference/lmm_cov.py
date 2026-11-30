@@ -1,6 +1,7 @@
 # flake8: noqa: E501
 
 import numpy as np
+import scipy.linalg
 # import scipy.optimize as opt
 # import scipy.stats as st
 import scipy.special as ss
@@ -118,12 +119,25 @@ class LMM(object):
         """
         compute the spectral decomposition from full kernel (full rank computations).
         """
+        from fastlmm.util._gpu_warnings import warn_gpu_float64
+        warn_gpu_float64(self.K.dtype, self._xp)
         N = self.K.shape[0]
         D = self.linreg.D
         self.K.flat[:: N + 1] += 1.0
         K_ = self.linreg.regress(Y=self.K)
         K_ = self.linreg.regress(Y=K_.T)
-        [self.S, self.U] = self._xp.linalg.eigh(K_)
+        # NumPy's linalg computes float32 in float64 and casts back, so CPU
+        # float32 uses SciPy's float32 LAPACK driver to match the GPU path.
+        if self._xp is np and K_.dtype == np.float32:
+            [self.S, self.U] = scipy.linalg.eigh(K_, driver="evd")
+        elif self._xp is np and K_.dtype == np.float64:
+            [self.S, self.U] = np.linalg.eigh(K_)
+        elif self._xp.__name__ == "cupy":
+            [self.S, self.U] = self._xp.linalg.eigh(K_)
+        else:
+            raise ValueError(
+                f"Unsupported array module {self._xp.__name__} with dtype {K_.dtype}"
+            )
         if np.any(self.S < -0.1):
             logging.warning("kernel contains a negative Eigenvalue")
 
@@ -135,6 +149,8 @@ class LMM(object):
         compute the spectral decomposition from design matrix G for linear kernel
                 (allows low rank computations, if G has more rows than columns)
         """
+        from fastlmm.util._gpu_warnings import warn_gpu_float64
+        warn_gpu_float64(self.G.dtype, self._xp)
         N = self.G.shape[0]
         k = self.G.shape[1]
         if k:
@@ -142,9 +158,26 @@ class LMM(object):
                 PxG = self.linreg.regress(Y=self.G)
                 # was
                 logging.info("Starting SVD")
-                [self.U, self.S, V] = self._xp.linalg.svd(
-                    PxG, full_matrices=False, compute_uv=True
-                )  # , N x min, min, min x k
+                # See setSU_fromK for why CPU float32 uses SciPy.
+                if self._xp is np and PxG.dtype == np.float32:
+                    [self.U, self.S, V] = scipy.linalg.svd(
+                        PxG,
+                        full_matrices=False,
+                        compute_uv=True,
+                        lapack_driver="gesdd",
+                    )
+                elif self._xp is np and PxG.dtype == np.float64:
+                    [self.U, self.S, V] = np.linalg.svd(
+                        PxG, full_matrices=False, compute_uv=True
+                    )  # , N x min, min, min x k
+                elif self._xp.__name__ == "cupy":
+                    [self.U, self.S, V] = self._xp.linalg.svd(
+                        PxG, full_matrices=False, compute_uv=True
+                    )  # , N x min, min, min x k
+                else:
+                    raise ValueError(
+                        f"Unsupported array module {self._xp.__name__} with dtype {PxG.dtype}"
+                    )
                 logging.info("Ending SVD")
                 inonzero = self._xp.arange(len(self.S))[
                     self.S > 1e-10
@@ -159,8 +192,9 @@ class LMM(object):
                 self.setSU_fromK()
             pass
         else:  # rank of kernel = 0 (linear regression case)
-            self.S = np.zeros((0))
-            self.U = np.zeros_like(self.G)
+            # Keep G's array module and dtype.
+            self.S = self._xp.zeros((0), dtype=self.G.dtype)
+            self.U = self._xp.zeros_like(self.G)
 
     def getSU(self):
         """
@@ -192,10 +226,35 @@ class LMM(object):
         S, U = self.getSU()
         N = A.shape[0]
         D = self.linreg.D
-        A = self._xp.asarray(self.linreg.regress(A))
         # treat pathological case where a variable is explained by the covariates
-        A_std = A.std(0)
-        A[:, A_std <= 1e-10] = 0.0
+        # (std in float64: squaring float32 values can overflow or underflow to zero).
+        # The cutoff depends on the precision of the regression result (integer input
+        # becomes float64 there), not on the input's dtype.
+        regressed = self._xp.asarray(self.linreg.regress(A))
+        regressed_std = regressed.std(0, dtype=np.float64)
+        if regressed.dtype == np.float64:
+            regressed[:, regressed_std <= 1e-10] = 0.0
+        elif regressed.dtype == np.float32:
+            # A small float32 residual may be real signal. Recheck only suspect
+            # columns in float64, then allow for the float32 input rounding that
+            # widening cannot recover (e.g. a standardized copy of a covariate).
+            original_std = self._xp.asarray(A).std(0, dtype=np.float64)
+            suspect = regressed_std <= 1e-4 * original_std
+            if suspect.any():
+                covariates = self.linreg.X
+                if covariates is not None:
+                    covariates = covariates.astype(np.float64)
+                rechecked = Linreg(X=covariates, xp=self._xp).regress(
+                    self._xp.asarray(A[:, suspect], dtype=np.float64)
+                )
+                input_roundoff = 4 * np.finfo(np.float32).eps * original_std[suspect]
+                rechecked[:, rechecked.std(0) <= input_roundoff] = 0.0
+                regressed[:, suspect] = rechecked
+        else:
+            raise TypeError(
+                f"rotate supports float32 and float64 data, not {regressed.dtype}"
+            )
+        A = regressed
         if S.shape[0] < N - D:  # lowrank case
             # A = self.linreg.regress(A)
             UA = U.T.dot(A)
@@ -536,7 +595,8 @@ class LMM(object):
                         resmin[i] = res.copy()
                         resmin[i]["nLL"] = res["nLL"][i]
                 # logging.info("search\t{0}\t{1}".format(x,res['nLL']))
-                return res["nLL"]
+                # The grid search runs on the host, so return numpy even when nLL is on a GPU.
+                return pstutil.asnumpy(res["nLL"])
 
             (evalgrid, resultgrid) = evalgrid1D(
                 f,
@@ -574,7 +634,8 @@ class LMM(object):
                 res = self.nLLeval(h2=x, **kwargs)
                 if (resmin[0] is None) or (res["nLL"] < resmin[0]["nLL"]):
                     resmin[0] = res
-                return res["nLL"][0]
+                # The 1-D optimizer runs on the host, so return numpy even when nLL is on a GPU.
+                return pstutil.asnumpy(res["nLL"])[0]
 
             __min = minimize1D(f=f, nGrid=nGridH2, minval=minH2, maxval=maxH2)
             return resmin[0]
@@ -861,9 +922,11 @@ class LMM(object):
         else:
             if not isinstance(h2, np.ndarray):
                 h2 = np.repeat(h2, 1)
-            Sbyh = self.S.reshape(-1, 1).dot(h2.reshape(1, -1))
-            Sd = (Sbyh + (1.0 - h2.reshape(-1))) * scale
-            denom = (1.0 - h2) * scale  # determine normalization factor
+            # h2 stays a host (numpy) array for callers; S may be on a GPU (cupy).
+            h2_xp = self._xp.asarray(h2)
+            Sbyh = self.S.reshape(-1, 1).dot(h2_xp.reshape(1, -1))
+            Sd = (Sbyh + (1.0 - h2_xp.reshape(-1))) * scale
+            denom = (1.0 - h2_xp) * scale  # determine normalization factor
         return Sd, denom, h2
 
     def nLLcore(
@@ -912,11 +975,13 @@ class LMM(object):
         """
         # logging.info("Starting self.nLLcore")
         N = self.Y.shape[0] - self.linreg.D
+        # The statistics after rotation are float64 even when the rotated data are float32:
+        # dividing by the float64 Sd promotes the U parts; computeAKA and computeAKB promote
+        # the UU (low-rank) parts explicitly. (No copy when Sd is already float64.)
+        Sd = Sd.astype(np.float64, copy=False)
         if len(Sd.shape) == 1:
             Sd = Sd.reshape(-1, 1)
-        if not isinstance(denom, np.ndarray):
-            denom = np.array([denom])
-        denom = denom.reshape(-1)
+        denom = self._xp.asarray(denom).reshape(-1)
 
         S, U = self.getSU()  # not used, as provided from outside. Remove???
         k = S.shape[0]
@@ -925,7 +990,7 @@ class LMM(object):
         UY, UUY = self.getUY(idx_pheno=idx_pheno)
         P = UY.shape[1]  # number of phenotypes used
 
-        YKY = np.full(P, np.nan)
+        YKY = self._xp.full(P, np.nan)
         for pheno_index in range(P):
             YKY[pheno_index] = self.computeAKA(
                 Sd=Sd[:, pheno_index : pheno_index + 1],
@@ -940,8 +1005,8 @@ class LMM(object):
             logdetK += (N - k) * np.log(denom)
 
         if Usnps is not None:
-            snpsKsnps = np.full((Usnps.shape[1], P), np.nan)
-            snpsKY = np.full((Usnps.shape[1], P), np.nan)
+            snpsKsnps = self._xp.full((Usnps.shape[1], P), np.nan)
+            snpsKY = self._xp.full((Usnps.shape[1], P), np.nan)
             for pheno_index in range(P):
                 snpsKsnps[:, pheno_index] = self.computeAKA(
                     Sd[:, pheno_index : pheno_index + 1],
@@ -1113,6 +1178,9 @@ class LMM(object):
         UAS = UA / Sd.reshape(-1, 1)
         AKB = UAS.T.dot(UB)
         if UUA is not None:
+            # float64, so float32 products and sums cannot overflow (no copy if already float64).
+            UUA = UUA.astype(np.float64, copy=False)
+            UUB = UUB.astype(np.float64, copy=False)
             AKB += UUA.T.dot(UUB) / denom
         return AKB
 
@@ -1139,7 +1207,9 @@ class LMM(object):
             start0 = end0
             if UUA is not None:
                 end1 = UUA.shape[0] * (piece_index + 1) // piece_count
-                AKA += (UUA[start1:end1, :] * UUA[start1:end1, :]).sum(0) / denom
+                # float64, so float32 squares and sums cannot overflow (no copy if already float64).
+                UUA_piece = UUA[start1:end1, :].astype(np.float64, copy=False)
+                AKA += (UUA_piece * UUA_piece).sum(0) / denom
                 start1 = end1
         return AKA
 
