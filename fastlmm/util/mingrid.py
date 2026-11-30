@@ -67,14 +67,17 @@ def minimize1D(
     updates = dict.fromkeys(evalgrid)
 
     def evaluate(point):
-        # Scalarize one-element arrays without changing the objective's precision.
-        value = np.asarray(f(point)).reshape(())[()]
-        if point in updates:
-            updates[point] = value
-        return value
+        result = f(point)
+        # Scalarize one-element arrays only for bookkeeping. SciPy gets the
+        # objective's own result: with a one-element array, its later trial
+        # points are arrays, which can set the precision of the objective's
+        # arithmetic (for example, float32 inputs under NumPy 1.x).
+        if _scalar(point) in updates:
+            updates[_scalar(point)] = _scalar(result)
+        return result
 
     def consider(refinement):
-        point, value = refinement[:2]
+        point, value = map(_scalar, refinement[:2])
         # The optimizer can return a previously sampled grid point. In that
         # case keep the value from its latest evaluation.
         updates.setdefault(point, value)
@@ -118,8 +121,8 @@ def _refine_triplet(evaluate, left, middle, right):
     if bracket[middle] < bracket[left] and bracket[middle] < bracket[right]:
         # Supply those same samples for Brent's initial bracket evaluations.
         def evaluate_with_bracket(point):
-            if point in bracket:
-                return bracket.pop(point)
+            if _scalar(point) in bracket:
+                return bracket.pop(_scalar(point))
             return evaluate(point)
 
         return opt.brent(
@@ -131,6 +134,11 @@ def _refine_triplet(evaluate, left, middle, right):
     return opt.fminbound(
         evaluate, left, right, xtol=_BRENT_TOLERANCE, full_output=True
     )
+
+
+def _scalar(value):
+    # Scalarize a one-element array without changing its precision.
+    return np.asarray(value).reshape(())[()]
 
 
 def evalgrid1D(f, evalgrid=None, nGrid=10, minval=0.0, maxval=0.99999, dimF=0):

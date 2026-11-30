@@ -247,6 +247,79 @@ class TestMinimize1D(unittest.TestCase):
 
 
 class TestRandomEffects(unittest.TestCase):
+    @staticmethod
+    def reml_reference(beta, ste):
+        """Independent float64 REML fit: the root of the score equation in tau."""
+        import numpy as np
+        from scipy.optimize import brentq
+        from scipy.stats import chi2
+
+        beta, ste = beta.astype(np.float64), ste.astype(np.float64)
+
+        def score(tau):
+            weights = 1 / (ste * ste + tau)
+            residuals = beta - weights @ beta / weights.sum()
+            return (
+                weights.sum()
+                - weights @ weights / weights.sum()
+                - (weights * residuals) @ (weights * residuals)
+            ) / 2
+
+        # Compare only cases whose optimum is inside RandomEffects' search interval.
+        upper = (beta * beta).mean()
+        if not score(0) < 0 < score(upper):
+            return None
+        tau = brentq(score, 0, upper, xtol=1e-14, rtol=1e-14)
+        weights = 1 / (ste * ste + tau)
+        return tau, chi2.sf((weights @ beta) ** 2 / weights.sum(), 1)
+
+    def assert_matches_reference(self, beta, ste, tau_rtol, p_rtol):
+        import numpy as np
+        from fastlmm.association.meta_analysis import RandomEffects
+
+        reference = self.reml_reference(beta, ste)
+        if reference is None:
+            return None
+        fit = RandomEffects(beta, ste)
+        p_value = np.asarray(fit.meta_pvalue()).item()
+        np.testing.assert_allclose(np.asarray(fit.tau).item(), reference[0], rtol=tau_rtol)
+        np.testing.assert_allclose(p_value, reference[1], rtol=p_rtol)
+        return p_value
+
+    # With float32 effects and NumPy 1.x, the grid evaluations run in float32,
+    # which limits how closely tau can match the float64 reference. FaST-LMM
+    # 1.0.0 came within 0.06% (tau) and 0.8% (p) in the first test, and within
+    # 0.42% and 1.6% in the second. Scalarizing the objective before SciPy saw
+    # it gave 1.8% and 30% (tau 1940.71, p 6.35e-8) in the first test, and 3.4%
+    # and 30% in the second. With NumPy 2, all of these agree within 0.014% and 0.14%.
+    def test_float32_effects_near_genome_wide_threshold_match_reference(self):
+        import numpy as np
+
+        beta = np.array(
+            [146.188232421875, 15.338584899902344, 45.2495231628418, 247.9730224609375],
+            dtype=np.float32,
+        )
+        ste = np.array(
+            [2052.779541015625, 223.16278076171875, 7746.630859375, 9.581254005432129],
+            dtype=np.float32,
+        )
+        p_value = self.assert_matches_reference(beta, ste, tau_rtol=2e-3, p_rtol=2e-2)
+        self.assertLess(p_value, 5e-8)
+
+    def test_float32_effects_match_reference(self):
+        import numpy as np
+
+        rng = np.random.default_rng(7)
+        compared = 0
+        for case in range(300):
+            count = int(rng.integers(2, 12))
+            beta = rng.normal(rng.normal(0, 2), rng.uniform(0.05, 3), count).astype(np.float32)
+            ste = rng.uniform(0.05, 2, count).astype(np.float32)
+            with self.subTest(case=case):
+                p_value = self.assert_matches_reference(beta, ste, tau_rtol=1e-2, p_rtol=5e-2)
+                compared += p_value is not None
+        self.assertGreater(compared, 150)
+
     def test_float32_effects_preserve_legacy_grid_precision(self):
         import numpy as np
         from unittest.mock import patch
