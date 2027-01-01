@@ -364,6 +364,22 @@ def heritability_spatial_correction(
         pheno = _pheno_fixup(
             pheno, iid_if_none=G_kernel.iid, missing="NA", count_A1=count_A1
         )  # Create phenotype data from in-memory data or a text file.
+        # Initialize lazy kernel/subset metadata on the main thread before sharing
+        # G_kernel across worker threads (avoids PySnpTools 1.1.0 _run_once races
+        # without loading matrix values).
+        _ = (
+            G_kernel.row,
+            G_kernel.col,
+            G_kernel.row_property,
+            G_kernel.col_property,
+        )
+        if hasattr(G_kernel, "snpreader"):
+            _ = (
+                G_kernel.snpreader.row,
+                G_kernel.snpreader.col,
+                G_kernel.snpreader.row_property,
+                G_kernel.snpreader.col_property,
+            )
 
         if cache_folder is not None:
             pstutil.create_directory_if_necessary(cache_folder, isfile=False)
@@ -392,6 +408,13 @@ def heritability_spatial_correction(
                 pheno_one = pheno[
                     :, pheno.col_to_index([phen_target])
                 ]  # Look at only this pheno_target
+                # Initialize lazy subset metadata before sharing pheno_one across threads.
+                _ = (
+                    pheno_one.row,
+                    pheno_one.col,
+                    pheno_one.row_property,
+                    pheno_one.col_property,
+                )
                 for alpha in alpha_list:
                     # pheno, G_kernel, spatial_coor, spatial_iid, alpha,     alpha_power,  (jackknife_index, jackknife_count, jackknife_seed),
                     arg_tuple = (
@@ -458,6 +481,13 @@ def heritability_spatial_correction(
                 pheno_one = pheno[
                     :, pheno.col_to_index([phen_target])
                 ]  # Look at only this pheno_target
+                # Initialize lazy subset metadata before sharing pheno_one across threads.
+                _ = (
+                    pheno_one.row,
+                    pheno_one.col,
+                    pheno_one.row_property,
+                    pheno_one.col_property,
+                )
                 alpha_corr, alpha_gxe2 = alpha_dict[phen_target]
                 alpha_set = set(
                     [alpha_corr, alpha_gxe2]
@@ -651,6 +681,13 @@ def heritability_spatial_correction(
                 pheno_one = pheno[
                     :, pheno.col_to_index([phen_target])
                 ]  # Look at only this pheno_target
+                # Initialize lazy subset metadata before sharing pheno_one across threads.
+                _ = (
+                    pheno_one.row,
+                    pheno_one.col,
+                    pheno_one.row_property,
+                    pheno_one.col_property,
+                )
                 alpha_corr, alpha_gxe2 = alpha_dict[phen_target]
                 for jackknife_index in range(-1, permute_plus_count):
                     # pheno, G_kernel, spatial_coor, spatial_iid, alpha,          alpha_power,    (jackknife_index, jackknife_count, jackknife_seed),
@@ -732,6 +769,13 @@ def heritability_spatial_correction(
                 pheno_one = pheno[
                     :, pheno.col_to_index([phen_target])
                 ]  # Look at only this pheno_target
+                # Initialize lazy subset metadata before sharing pheno_one across threads.
+                _ = (
+                    pheno_one.row,
+                    pheno_one.col,
+                    pheno_one.row_property,
+                    pheno_one.col_property,
+                )
                 alpha_corr, alpha_gxe2 = alpha_dict[phen_target]
                 a2 = float(
                     permplus_table[permplus_table.phen == phen_target][

@@ -6,15 +6,16 @@ Items are ordered by what to do next. Agents may maintain the task list, moving 
 
 Open items (tidied November 30, 2026; updated January 1, 2027), in order:
 
-January 2027 dependency maintenance (in progress, branch `maintenance/2027-01-deps`):
+January 2027 dependency maintenance (FaST-LMM 1.1.1 preparation, branch `maintenance/2027-01-deps`, draft PR #90):
 
-- Validate FaST-LMM against the published `bed-reader 1.3.1` and January 2027 `PySnpTools` releases once they are on PyPI, without unnecessarily raising minimum dependency bounds in `pyproject.toml`.
-- Preexisting PySnpTools thread-safety race found during PR #89 investigation (`Minimum dependencies (Python 3.11, .)`): `pysnptools.pstreader._subset._PstSubset._run_once()` sets `self._ran_once = True` before populating `self._row`, `self._col`, `self._row_property`, and `self._col_property`, so concurrent `pheno.read()` calls from `ThreadPoolExecutor` in `heritability_spatial_correction` can raise `AttributeError: '_SnpSubset' object has no attribute '_col_property'`. Fix in PySnpTools rather than raising FaST-LMM's `pysnptools` minimum bound.
+- Validate FaST-LMM 1.1.1 against the published `bed-reader 1.3.1` and `PySnpTools 1.1.1` releases once they are on PyPI, preserving `bed-reader>=1.3.0` and `pysnptools>=1.1.0` in `pyproject.toml`.
+- Preexisting PySnpTools thread-safety race found during PR #89 investigation (`Minimum dependencies (Python 3.11, .)`): `pysnptools.pstreader._subset._PstSubset._run_once()` sets `self._ran_once = True` before populating `self._row`, `self._col`, `self._row_property`, and `self._col_property`. FaST-LMM 1.1.1 initializes shared kernel and phenotype subset metadata (`row`, `col`, `row_property`, `col_property`, plus `G_kernel.snpreader` when present) on the main thread before dispatching to `map_function`, avoiding the race on `pysnptools==1.1.0` without loading matrix values or raising the minimum bound; PySnpTools 1.1.1 is also fixing `_PstSubset._run_once()` upstream.
+- Fixed [FaST-LMM #84](https://github.com/fastlmm/FaST-LMM/issues/84) (`test_unqualified_worker_overrides_use_cpu64` PID reuse) in `fastlmm/association/tests/test_api_policy.py` with per-call trace prefixes and a deterministic PID-reuse regression test.
 - Open Dependabot alert #63 (`pillow <= 13.0.0`, medium, `ImageMath` integer division/modulo): no patched Pillow release on PyPI yet (`13.0.0` is latest); FaST-LMM does not use `PIL.ImageMath`. Revisit when a patched Pillow release ships.
-- Open Dependabot alerts #61/#62 (`docutils < 0.23.1`): resolved for Python >= 3.13 (including CI docs on Python 3.14) via `sphinx-rtd-theme 3.1.1` + `docutils 0.23.2`; `docutils 0.22.4` remains in `uv.lock` only for Python < 3.13 because `sphinx 9.0.4`/`9.1.1` cap `docutils<0.23`. Alert #64 (`bleach`) resolved by removing `bleach` via `nbconvert 7.18.0`.
-- Scheduled `main` CI failure on January 1, 2027 (`53096010409`, `Core (windows-11-arm, Python 3.14)`) is preexisting [FaST-LMM #84](https://github.com/fastlmm/FaST-LMM/issues/84) (`test_unqualified_worker_overrides_use_cpu64` PID reuse), not a dependency regression.
+- Open Dependabot alerts #61/#62 (`docutils < 0.23.1`): resolved for Python >= 3.13 (including CI docs on Python 3.14) via `sphinx-rtd-theme 3.1.1` + `docutils 0.23.2`; `docutils 0.22.4` remains in `uv.lock` only for Python < 3.13 because `sphinx 9.0.4`/`9.1.1` cap `docutils<0.23` (no runtime or LaTeX exposure). Alert #64 (`bleach`) resolved by removing `bleach` via `nbconvert 7.18.0`.
+- Scheduled `main` CI failure on January 1, 2027 (`53096010409`, `Core (windows-11-arm, Python 3.14)`) was preexisting [FaST-LMM #84](https://github.com/fastlmm/FaST-LMM/issues/84), not a dependency regression.
 - PR #77's `Test (macos-15, Python 3.13)` failure (`46649891973`) was a transient `cbgen 1.0.6` CMake `cpmaddpackage` fetch failure, not caused by GitHub Actions updates.
-- No FaST-LMM version bump or PyPI release is warranted from this maintenance pass (`pyproject.toml` runtime bounds and `fastlmm/` source are unchanged).
+- `.github/dependabot.yml` now separates `minor`/`patch` from `major` updates (`applies-to: version-updates`, `open-pull-requests-limit: 4`) and applies a 7-day `cooldown` while retaining security alerts and immediate security updates.
 
 Before the announcement (Carl, November 30):
 

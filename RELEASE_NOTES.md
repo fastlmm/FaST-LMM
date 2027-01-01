@@ -1,5 +1,21 @@
 # FaST-LMM release notes
 
+## 1.1.1 (2027-01-01; changes since 1.1.0)
+
+- **Thread safety in `heritability_spatial_correction`.** Initialize lazy kernel and
+  phenotype subset metadata (`row`, `col`, `row_property`, `col_property`, including
+  nested `SnpKernel.snpreader` metadata) on the main thread before dispatching work to
+  a threaded `map_function`. This avoids a race in `pysnptools` 1.1.0
+  `_PstSubset._run_once()` without loading matrix values or raising the minimum
+  `pysnptools>=1.1.0` requirement.
+- **Test reliability and dependency maintenance.** Use per-call trace file prefixes in
+  `test_unqualified_worker_overrides_use_cpu64` so worker PID reuse cannot hide trace
+  records ([#84](https://github.com/fastlmm/FaST-LMM/issues/84)); update locked
+  development/notebook dependencies (`nbconvert 7.18.0` removing `bleach`,
+  `sphinx-rtd-theme 3.1.1` + `docutils 0.23.2` on Python 3.13+, `cloudpickle 3.1.3`,
+  `ruff 0.17.8`), GitHub Actions pins, and Dependabot configuration (separating
+  minor/patch from major updates with a 7-day cooldown).
+
 ## 1.1.0 (2026-11-29; changes since 1.0.0)
 
 Highlights:

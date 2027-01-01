@@ -528,43 +528,75 @@ class TestApiPolicy(unittest.TestCase):
         try:
             os.chdir(self.folder)
             runner = LocalMultiProc(2, num_threads=1, taskindex_to_environ=_unqualified_worker)
-            trace = self.folder / "fallback-workers"
-            reader = _PolicyBed(self.path, trace)
             calls = {
-                "linreg": lambda: association.single_snp_linreg(reader, self.pheno, runner=runner),
-                "two_kernel_outer": lambda: association.single_snp(reader, self.pheno, K1=reader[:, :4], h2=0.3,
+                "linreg": lambda reader: association.single_snp_linreg(reader, self.pheno, runner=runner),
+                "two_kernel_outer": lambda reader: association.single_snp(reader, self.pheno, K1=reader[:, :4], h2=0.3,
                     mixing=0.4, runner=runner, xp=np, dtype="float64"),
-                "two_kernel_inner": lambda: association.single_snp(reader, self.pheno, K1=reader[:, :4], h2=0.3,
+                "two_kernel_inner": lambda reader: association.single_snp(reader, self.pheno, K1=reader[:, :4], h2=0.3,
                     mixing=0.4, runner=runner, map_reduce_outer=False, xp=np, dtype="float64"),
-                "epistasis": lambda: association.epistasis(reader[:, :3], str(self.pheno_file), G0=reader, log_delta=0, runner=runner),
-                "selection": lambda: association.single_snp_all_plus_select(reader[:, :8], self.pheno, G=reader,
+                "epistasis": lambda reader: association.epistasis(reader[:, :3], str(self.pheno_file), G0=reader, log_delta=0, runner=runner),
+                "selection": lambda reader: association.single_snp_all_plus_select(reader[:, :8], self.pheno, G=reader,
                     k_list=[1], n_folds=2, do_plot=False, seed=37, runner=runner),
-                "deprecated_selection": lambda: association.single_snp_select(reader[:, :8], self.pheno, G=reader,
+                "deprecated_selection": lambda reader: association.single_snp_select(reader[:, :8], self.pheno, G=reader,
                     k_list=[1], n_folds=2, seed=37, runner=runner),
-                "scale": lambda: association.single_snp_scale(reader, self.pheno, runner=runner, min_work_count=2,
+                "scale": lambda reader: association.single_snp_scale(reader, self.pheno, runner=runner, min_work_count=2,
                     cache=LocalCache(str(self.folder / "worker-scale")), force_python_only=True),
             }
             for name, call in calls.items():
                 with self.subTest(api=name), patch.dict(os.environ, {"ARRAY_MODULE": "numpy", "ARRAY_DTYPE": "float64"}):
-                    previous = set(self.folder.glob("fallback-workers.*.jsonl"))
-                    result = call()
+                    trace = self.folder / f"fallback-workers-{name}"
+                    reader = _PolicyBed(self.path, trace)
+                    result = call(reader)
                     self.assertTrue(len(result))
-                    current = set(self.folder.glob("fallback-workers.*.jsonl")) - previous
+                    current = set(self.folder.glob(f"{trace.name}.*.jsonl"))
                     records = [json.loads(line) for path in current for line in path.read_text().splitlines()]
                     self.assertTrue(any(record["pid"] != os.getpid() for record in records), name)
                     self.assertEqual(os.environ["ARRAY_MODULE"], "numpy")
                     self.assertEqual(os.environ["ARRAY_DTYPE"], "float64")
             with ProcessPoolExecutor(max_workers=2, initializer=_unqualified_initializer, mp_context=get_context("spawn")) as executor, \
                  patch.dict(os.environ, {"ARRAY_MODULE": "numpy", "ARRAY_DTYPE": "float64"}):
-                previous = set(self.folder.glob("fallback-workers.*.jsonl"))
+                trace = self.folder / "fallback-workers-heritability"
+                reader = _PolicyBed(self.path, trace)
                 association.heritability_spatial_correction(reader, np.arange(80, dtype=np.float64).reshape(40, 2),
                     reader.iid, [10], 2, self.pheno, jackknife_count=2, permute_plus_count=0, permute_times_count=0,
                     just_testing=True, always_remote=True, map_function=executor.map)
-                current = set(self.folder.glob("fallback-workers.*.jsonl")) - previous
+                current = set(self.folder.glob(f"{trace.name}.*.jsonl"))
                 records = [json.loads(line) for path in current for line in path.read_text().splitlines()]
                 self.assertTrue(any(record["pid"] != os.getpid() for record in records))
         finally:
             os.chdir(before)
+
+    def test_worker_trace_survives_pid_reuse(self):
+        import json
+        parent_pid = os.getpid()
+        reused_worker_pid = parent_pid + 100000
+        with patch.dict(os.environ, {"ARRAY_MODULE": "numpy", "ARRAY_DTYPE": "float64"}):
+            for name in ("first", "second"):
+                trace = self.folder / f"fallback-workers-{name}"
+                reader = _PolicyBed(self.path, trace)
+                with patch("os.getpid", return_value=reused_worker_pid):
+                    reader.read(xp=np, dtype=np.float64)
+                current = set(self.folder.glob(f"{trace.name}.*.jsonl"))
+                records = [json.loads(line) for path in current for line in path.read_text().splitlines()]
+                self.assertTrue(any(record["pid"] != parent_pid for record in records), name)
+
+    def test_spatial_correction_threaded_map_with_lazy_subsets(self):
+        from concurrent.futures import ThreadPoolExecutor
+        lazy_reader = Bed(str(self.path), count_A1=True)[:, :16]
+        lazy_pheno = self.pheno[:, [0]]
+        coordinates = np.arange(80, dtype=np.float64).reshape(40, 2)
+        arguments = (lazy_reader, coordinates, lazy_reader.iid, [10, 20], 2, lazy_pheno)
+        options = dict(jackknife_count=2, permute_plus_count=3, permute_times_count=3, always_remote=True)
+        expected = association.heritability_spatial_correction(*arguments, **options)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            for _ in range(5):
+                fresh_reader = Bed(str(self.path), count_A1=True)[:, :16]
+                fresh_pheno = self.pheno[:, [0]]
+                actual = association.heritability_spatial_correction(
+                    fresh_reader, coordinates, fresh_reader.iid, [10, 20], 2, fresh_pheno,
+                    map_function=executor.map, **options,
+                )
+                _assert_float64_frames_match(actual, expected)
 
     def test_concurrent_fallback_and_single_kernel_restore_defaults(self):
         from concurrent.futures import ThreadPoolExecutor
