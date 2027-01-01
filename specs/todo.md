@@ -4,7 +4,18 @@ todo000 This is the main todo. Only the human can remove this opening instructio
 
 Items are ordered by what to do next. Agents may maintain the task list, moving completed work to the Done section and removing its original entry.
 
-Open items (tidied November 30, 2026), in order:
+Open items (tidied November 30, 2026; updated January 1, 2027), in order:
+
+January 2027 dependency maintenance (FaST-LMM 1.1.1 preparation, branch `maintenance/2027-01-deps`, draft PR #90):
+
+- Validate FaST-LMM 1.1.1 against the published `bed-reader 1.3.1` and `PySnpTools 1.1.1` releases once they are on PyPI, preserving `bed-reader>=1.3.0` and `pysnptools>=1.1.0` in `pyproject.toml`.
+- Preexisting PySnpTools thread-safety race found during PR #89 investigation (`Minimum dependencies (Python 3.11, .)`): `pysnptools.pstreader._subset._PstSubset._run_once()` sets `self._ran_once = True` before populating `self._row`, `self._col`, `self._row_property`, and `self._col_property`. FaST-LMM 1.1.1 initializes shared kernel and phenotype subset metadata (`row`, `col`, `row_property`, `col_property`, plus `G_kernel.snpreader` when present) on the main thread before dispatching to `map_function`, avoiding the race on `pysnptools==1.1.0` without loading matrix values or raising the minimum bound; PySnpTools 1.1.1 is also fixing `_PstSubset._run_once()` upstream.
+- Fixed [FaST-LMM #84](https://github.com/fastlmm/FaST-LMM/issues/84) (`test_unqualified_worker_overrides_use_cpu64` PID reuse) in `fastlmm/association/tests/test_api_policy.py` with per-call trace prefixes and a deterministic PID-reuse regression test.
+- Open Dependabot alert #63 (`pillow <= 13.0.0`, medium, `ImageMath` integer division/modulo): no patched Pillow release on PyPI yet (`13.0.0` is latest); FaST-LMM does not use `PIL.ImageMath`. Revisit when a patched Pillow release ships.
+- Open Dependabot alerts #61/#62 (`docutils < 0.23.1`): resolved for Python >= 3.13 (including CI docs on Python 3.14) via `sphinx-rtd-theme 3.1.1` + `docutils 0.23.2`; `docutils 0.22.4` remains in `uv.lock` only for Python < 3.13 because `sphinx 9.0.4`/`9.1.1` cap `docutils<0.23` (no runtime or LaTeX exposure). Alert #64 (`bleach`) resolved by removing `bleach` via `nbconvert 7.18.0`.
+- Scheduled `main` CI failure on January 1, 2027 (`53096010409`, `Core (windows-11-arm, Python 3.14)`) was preexisting [FaST-LMM #84](https://github.com/fastlmm/FaST-LMM/issues/84), not a dependency regression.
+- PR #77's `Test (macos-15, Python 3.13)` failure (`46649891973`) was a transient `cbgen 1.0.6` CMake `cpmaddpackage` fetch failure, not caused by GitHub Actions updates.
+- `.github/dependabot.yml` now separates `minor`/`patch` from `major` updates (`applies-to: version-updates`, `open-pull-requests-limit: 4`) and applies a 7-day `cooldown` while retaining security alerts and immediate security updates.
 
 Before the announcement (Carl, November 30):
 
@@ -29,6 +40,7 @@ bed-reader is CPU-only (Carl, November 21, 2026). GPU support stays in PySnpTool
 Things to remember:
 
 - Rust 1.85 for downstream users needs only Cargo's MSRV-aware resolver (because of `crc-fast` and ICU). bed-reader's own tests still need `psm` 0.1.28, retained in the lockfile: `ar_archive_writer` 0.5.1, a build dependency of `psm` (through the test-only `ndarray-npy`), uses Rust 1.88 syntax (let chains) without declaring a `rust-version`. Upstream already fixed this: 0.5.5 declares `rust-version = "1.88.0"`; older published releases cannot be changed, so no report is needed. Revisit the pin if `psm` stops depending on those older releases or the MSRV is raised.
+- Building `bed-reader` with `--features extension-module` without `bed-reader`'s `Cargo.lock` resolves duplicate `ndarray` 0.16 and 0.17 because `numpy 0.30.0` depends on `ndarray >= 0.15, <= 0.17` ([bed-reader #57](https://github.com/fastlmm/bed-reader/issues/57), documented upstream at [rust-numpy#dependency-on-ndarray](https://github.com/PyO3/rust-numpy#dependency-on-ndarray)). Preexisting in 1.3.0; normal Rust consumers (without `extension-module`) and Python wheel/sdist installs (which ship `Cargo.lock`) are unaffected. Revisit during a future `ndarray 0.17` (`bed-reader 2.0`) migration.
 - The documentation CI job runs Sphinx with `-W`, so a timeout fetching an intersphinx inventory (for example, `docs.scipy.org`) fails the job. Carl approved (November 20) downloading each inventory in CI with retries and listing the local file first in `conf.py`, keeping `-W`.
 
 Test-harness gaps found during the CPU-only bed-reader migration (November 21, 2026). These are not migration defects: the installed-wheel smoke tests passed, and the canonical suites passed with source fixtures. Keep them out of the migration work.

@@ -4,6 +4,27 @@ This file contains repository-wide guidance for FaST-LMM, a mature numerical
 Python package with downstream users. Preserve compatibility and numerical
 correctness unless the task explicitly changes those goals.
 
+## Minimize implementation and review burden
+
+Passing tests is necessary but not sufficient. Prefer the smallest robust solution.
+
+- Investigate broadly, but implement narrowly.
+- Minimize changes to previously tested and reviewed code.
+- Prefer straightforward code over new abstractions or infrastructure.
+- Do not expand the implementation scope without approval.
+- Distinguish demonstrated problems from potential future problems.
+- Consider simpler alternatives before implementing complex solutions.
+
+When reporting changes, include:
+
+- Production-code files changed.
+- Lines added, removed, and net change.
+- Substantive changes versus mechanical changes such as indentation.
+- Separate counts for production code, tests, generated files, lockfiles, and documentation.
+- Justification for any substantial increase in implementation complexity.
+
+Do not minimize line counts at the expense of readability, correctness, or useful tests.
+
 ## General Policies
 
 - When work is interrupted or reaches a stopping point, report the current
