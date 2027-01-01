@@ -582,6 +582,7 @@ class TestApiPolicy(unittest.TestCase):
 
     def test_spatial_correction_threaded_map_with_lazy_subsets(self):
         from concurrent.futures import ThreadPoolExecutor
+        import pandas as pd
         lazy_reader = Bed(str(self.path), count_A1=True)[:, :16]
         lazy_pheno = self.pheno[:, [0]]
         coordinates = np.arange(80, dtype=np.float64).reshape(40, 2)
@@ -596,7 +597,7 @@ class TestApiPolicy(unittest.TestCase):
                     fresh_reader, coordinates, fresh_reader.iid, [10, 20], 2, fresh_pheno,
                     map_function=executor.map, **options,
                 )
-                _assert_float64_frames_match(actual, expected)
+                pd.testing.assert_frame_equal(actual, expected)
 
     def test_concurrent_fallback_and_single_kernel_restore_defaults(self):
         from concurrent.futures import ThreadPoolExecutor
